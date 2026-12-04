@@ -18,6 +18,7 @@ _SCOPED_TABLES = (
     "assignments",
     "enrollments",
     "homework_scores",
+    "assignment_hw_snapshots",
     "free_passes",
 )
 
@@ -267,6 +268,7 @@ def check_snapshot_archive(snapshot_bytes: bytes, manifest: Dict[str, Any]) -> D
         "assignment_objectives",
         "grades",
         "homework_scores",
+        "assignment_hw_snapshots",
         "free_passes",
     ):
         if not isinstance(document.get(key), list):
@@ -312,6 +314,7 @@ def build_class_snapshot(class_id: str, manifest: Dict[str, Any]) -> bytes:
         "enrollments": scoped["enrollments"],
         "grades": grades,
         "homework_scores": scoped["homework_scores"],
+        "assignment_hw_snapshots": scoped["assignment_hw_snapshots"],
         "free_passes": scoped["free_passes"],
         "students": students,
     }
@@ -323,6 +326,7 @@ def build_class_snapshot(class_id: str, manifest: Dict[str, Any]) -> bytes:
         "enrollments": len(scoped["enrollments"]),
         "grades": len(grades),
         "homework_scores": len(scoped["homework_scores"]),
+        "assignment_hw_snapshots": len(scoped["assignment_hw_snapshots"]),
         "free_passes": len(scoped["free_passes"]),
         "students": len(students),
     }

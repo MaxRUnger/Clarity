@@ -3653,6 +3653,24 @@ class TestArchiveSnapshot(unittest.TestCase):
         self.assertIn((0, 999), grade_ranges)
         self.assertIn((1000, 1999), grade_ranges)
 
+    def test_snapshot_document_keeps_an_assignment_hw_snapshot_row(self):
+        import gzip
+        import json
+        tables = self._tables()
+        tables["assignment_hw_snapshots"] = [{
+            "id": "snap-1",
+            "class_id": "c1",
+            "student_id": "s1",
+            "assignment_id": "a1",
+            "score_pct": 40,
+        }]
+        payload, _admin = self._build(tables)
+        document = json.loads(gzip.decompress(payload).decode("utf-8"))
+        self.assertEqual(
+            document["assignment_hw_snapshots"],
+            tables["assignment_hw_snapshots"],
+        )
+
     def test_enrollment_count_must_match_the_manifest(self):
         from app.helpers.archive_snapshot import SnapshotCountError
         with self.assertRaises(SnapshotCountError):

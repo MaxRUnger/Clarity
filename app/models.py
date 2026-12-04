@@ -777,3 +777,46 @@ class Homework:
         if sid not in hw_map:
             return False
         return hw_map[sid] is not None
+
+    @staticmethod
+    def get_assignment_hw_snapshot_map(class_id, assignment_id):
+        """Return {student_id: score_pct} for this assignment's frozen snapshots."""
+        class_id = str(class_id or "").strip()
+        assignment_id = str(assignment_id or "").strip()
+        if not class_id or not assignment_id:
+            return {}
+        try:
+            rows = fetch_all_rows(
+                supabase_admin.table("assignment_hw_snapshots")
+                .select("student_id, score_pct")
+                .eq("class_id", class_id)
+                .eq("assignment_id", assignment_id)
+                .order("id")
+            )
+            found = {}
+            for row in rows:
+                sid = str(row.get("student_id") or "").strip()
+                if sid:
+                    found[sid] = row.get("score_pct")
+            return found
+        except Exception as exc:
+            logger.error(
+                "Error loading homework snapshots for assignment %s: %s",
+                assignment_id,
+                exc,
+            )
+            return {}
+
+    @staticmethod
+    def upsert_assignment_hw_snapshots(rows):
+        """Insert snapshot rows. An existing student and assignment is left unchanged."""
+        if not rows:
+            return
+        chunk_size = 150
+        for index in range(0, len(rows), chunk_size):
+            chunk = rows[index:index + chunk_size]
+            supabase_admin.table("assignment_hw_snapshots").upsert(
+                chunk,
+                on_conflict="student_id,assignment_id",
+                ignore_duplicates=True,
+            ).execute()

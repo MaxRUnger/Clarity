@@ -1149,6 +1149,7 @@ class TestArchivedClasses(unittest.TestCase):
         self.assertEqual(expected["assignment_objectives"], 0)
         self.assertEqual(expected["enrollments"], 0)
         self.assertEqual(expected["homework_scores"], 0)
+        self.assertEqual(expected["assignment_hw_snapshots"], 0)
         self.assertEqual(expected["free_passes"], 0)
         self.assertEqual(seen["rpc"][0][1]["p_archive_id"], self.ARCHIVE_ID)
         self.assertEqual(seen["rpc"][0][1]["p_instructor_id"], "inst-a")

@@ -1134,6 +1134,7 @@ class TestClassDeleteRoutes(unittest.TestCase):
         self.assertEqual([entry["table"] for entry in deletes], [
             "grades",
             "grades",
+            "assignment_hw_snapshots",
             "homework_scores",
             "free_passes",
             "assignment_objectives",
@@ -1145,14 +1146,16 @@ class TestClassDeleteRoutes(unittest.TestCase):
         ])
         self.assertIn(("in", "assignment_id", ["a1"]), deletes[0]["filters"])
         self.assertIn(("in", "learning_objective_id", ["lo-1"]), deletes[1]["filters"])
+        self.assertEqual(deletes[2]["table"], "assignment_hw_snapshots")
         self.assertIn(("eq", "class_id", "c1"), deletes[2]["filters"])
         self.assertIn(("eq", "class_id", "c1"), deletes[3]["filters"])
-        self.assertIn(("in", "assignment_id", ["a1"]), deletes[4]["filters"])
-        self.assertIn(("in", "learning_objective_id", ["lo-1"]), deletes[5]["filters"])
-        self.assertIn(("eq", "class_id", "c1"), deletes[6]["filters"])
+        self.assertIn(("eq", "class_id", "c1"), deletes[4]["filters"])
+        self.assertIn(("in", "assignment_id", ["a1"]), deletes[5]["filters"])
+        self.assertIn(("in", "learning_objective_id", ["lo-1"]), deletes[6]["filters"])
         self.assertIn(("eq", "class_id", "c1"), deletes[7]["filters"])
         self.assertIn(("eq", "class_id", "c1"), deletes[8]["filters"])
-        self.assertIn(("eq", "id", "c1"), deletes[9]["filters"])
+        self.assertIn(("eq", "class_id", "c1"), deletes[9]["filters"])
+        self.assertIn(("eq", "id", "c1"), deletes[10]["filters"])
         self.assertTrue(any(
             entry["table"] == "grade_change_log" and entry["op"] == "insert" for entry in log
         ))

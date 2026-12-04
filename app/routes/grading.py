@@ -407,6 +407,7 @@ def api_assignment_grades(class_id, assignment_id):
                     flag = grade.get('counts_for_mastery')
                     counts_for_mastery_map[key] = True if flag is None else bool(flag)
 
+        hw_snapshots = Homework.get_assignment_hw_snapshot_map(class_id, assignment_id)
         hw_scores, hw_prev_scores = Homework.load_hw_score_and_prev_maps(
             class_id, assignment_id, assignment_row
         )
@@ -423,6 +424,7 @@ def api_assignment_grades(class_id, assignment_id):
             "counts_for_mastery_map": counts_for_mastery_map,
             "hw_scores": hw_scores,
             "hw_prev_scores": hw_prev_scores,
+            "hw_snapshots": hw_snapshots,
             "revision_eligible": eligibility,
             "assignment_type": assignment_type,
         })
@@ -892,11 +894,15 @@ def api_import_grades():
         return _safe_api_error("Could not import grades", 500, log_detail=e)
 
     hw_rows = []
+    effective_hw = {}
     for sid_key, inc in incoming_hw.items():
         current = stored_hw_map[sid_key] if sid_key in stored_hw_map else None
         decision = Homework.decide_hw_score_update(current, inc["score_pct"])
         if decision["action"] == "unchanged":
+            if current is not None:
+                effective_hw[sid_key] = current
             continue
+        effective_hw[sid_key] = decision["score_pct"]
         hw_rows.append({
             "student_id": inc["student_id"],
             "class_id": class_id,
@@ -906,6 +912,7 @@ def api_import_grades():
         })
 
     # Persist homework % scores in homework_scores.
+    hw_write_ok = True
     try:
         if hw_rows:
             chunk_size = 150
@@ -916,7 +923,40 @@ def api_import_grades():
                 ).execute()
             logger.info("Upserted %d homework %% scores from import", len(hw_rows))
     except Exception as e:
+        hw_write_ok = False
         logger.error("Error processing homework scores in bulk: %s", e)
+
+    if hw_write_ok and assignment_id and hw_storage_key:
+        snapshot_rows = []
+        seen_snapshot = set()
+        for full_name, _student in student_entries:
+            profile_id = profile_id_by_name.get(name_key(full_name))
+            if not profile_id:
+                continue
+            sid_key = str(profile_id).strip()
+            if sid_key in effective_hw:
+                score = effective_hw[sid_key]
+            elif sid_key in stored_hw_map and stored_hw_map[sid_key] is not None:
+                score = stored_hw_map[sid_key]
+            else:
+                continue
+            identity = (sid_key, str(assignment_id))
+            if identity in seen_snapshot:
+                snapshot_rows = [
+                    row for row in snapshot_rows
+                    if str(row["student_id"]).strip() != sid_key
+                ]
+            seen_snapshot.add(identity)
+            snapshot_rows.append({
+                "student_id": profile_id,
+                "class_id": class_id,
+                "assignment_id": assignment_id,
+                "score_pct": score,
+            })
+        try:
+            Homework.upsert_assignment_hw_snapshots(snapshot_rows)
+        except Exception as e:
+            logger.error("Error storing homework snapshots from import: %s", e)
 
     if assignment_id and to_clear_pairs:
         _clear_grade_cells_for_assignment(

@@ -1086,9 +1086,18 @@ class TestDoubleSpacedHomeworkGroupImport(unittest.TestCase):
                 headers={"X-CSRF-Token": "test-csrf"},
             )
             self.assertEqual(response.status_code, 200, response.get_json())
-            hw_writes = [row for row in writes if row.get("score_pct") == 90]
+            hw_writes = [row for row in writes if row.get("homework_group") == "Quiz 1"]
             self.assertEqual(len(hw_writes), 1)
-            self.assertEqual(hw_writes[0]["homework_group"], "Quiz 1")
+            self.assertEqual(hw_writes[0]["score_pct"], 90)
+            self.assertEqual(
+                [row for row in writes if row.get("assignment_id") == "asg-1"],
+                [{
+                    "student_id": "stu-1",
+                    "class_id": "c1",
+                    "assignment_id": "asg-1",
+                    "score_pct": 90,
+                }],
+            )
             scores, _prev = Homework.load_hw_score_and_prev_maps(
                 "c1",
                 "asg-1",
@@ -1526,11 +1535,11 @@ class TestAssignmentGradesResponse(unittest.TestCase):
             ],
         }
 
-    def _get(self, assignment_id):
+    def _get(self, assignment_id, store=None):
         from app import models
         from app.routes import grading as r
         calls = []
-        admin = _grades_api_client(self._store(), calls)
+        admin = _grades_api_client(self._store() if store is None else store, calls)
         app = create_app()
         app.config["TESTING"] = True
         client = app.test_client()
@@ -1577,6 +1586,7 @@ class TestAssignmentGradesResponse(unittest.TestCase):
                 self.STU_LOW: 64,
                 self.STU_MARK: None,
             },
+            "hw_snapshots": {},
             "revision_eligible": {
                 self.STU_IN: False,
                 self.STU_SIB: False,
@@ -1605,6 +1615,7 @@ class TestAssignmentGradesResponse(unittest.TestCase):
             },
             "hw_scores": {self.STU_IN: 70},
             "hw_prev_scores": {self.STU_IN: 3},
+            "hw_snapshots": {},
             "revision_eligible": {self.STU_IN: True},
             "assignment_type": "mastery_opp",
         })
@@ -1625,6 +1636,7 @@ class TestAssignmentGradesResponse(unittest.TestCase):
             },
             "hw_scores": {self.STU_IN: 80},
             "hw_prev_scores": {self.STU_IN: 7},
+            "hw_snapshots": {},
             "revision_eligible": {self.STU_IN: True},
             "assignment_type": "project",
         })
@@ -1638,6 +1650,7 @@ class TestAssignmentGradesResponse(unittest.TestCase):
                 "grades",
                 "assignment_objectives",
                 "grades",
+                "assignment_hw_snapshots",
                 "assignments",
                 "homework_scores",
             ],
@@ -1652,9 +1665,44 @@ class TestAssignmentGradesResponse(unittest.TestCase):
                 "grades",
                 "assignment_objectives",
                 "grades",
+                "assignment_hw_snapshots",
                 "homework_scores",
             ],
         )
+
+    def test_snapshots_are_returned_for_exam_and_mastery_opp(self):
+        store = self._store()
+        store["assignment_hw_snapshots"] = [
+            {
+                "id": "snap-exam",
+                "class_id": self.CLASS_ID,
+                "student_id": self.STU_IN,
+                "assignment_id": self.LINKED,
+                "score_pct": 40,
+            },
+            {
+                "id": "snap-opp",
+                "class_id": self.CLASS_ID,
+                "student_id": self.STU_IN,
+                "assignment_id": self.SIB_A,
+                "score_pct": 40,
+            },
+            {
+                "id": "snap-other",
+                "class_id": self.CLASS_ID,
+                "student_id": self.STU_SIB,
+                "assignment_id": self.SIB_B,
+                "score_pct": 12,
+            },
+        ]
+        exam, _exam_calls = self._get(self.LINKED, store)
+        mastery, _mastery_calls = self._get(self.SIB_A, store)
+        self.assertEqual(exam.status_code, 200)
+        self.assertEqual(mastery.status_code, 200)
+        self.assertEqual(exam.get_json()["assignment_type"], "exam")
+        self.assertEqual(mastery.get_json()["assignment_type"], "mastery_opp")
+        self.assertEqual(exam.get_json()["hw_snapshots"], {self.STU_IN: 40})
+        self.assertEqual(mastery.get_json()["hw_snapshots"], {self.STU_IN: 40})
 
 
 class TestImportRosterNameMatch(unittest.TestCase):
@@ -1686,10 +1734,14 @@ class TestImportRosterNameMatch(unittest.TestCase):
         self, students, enroll_rows, extra=None, lo_rows=None, learning_objectives=None,
         hw_map=None, existing_grades=None,
     ):
+        from app import models
         from app.routes import grading as r
         if hw_map is None:
             hw_map = {}
         self.hw_upserts = []
+        self.snapshot_kwargs = []
+        if getattr(self, "snapshot_rows", None) is None:
+            self.snapshot_rows = []
         if lo_rows is None:
             lo_rows = [{
                 "id": "lo-1",
@@ -1782,6 +1834,31 @@ class TestImportRosterNameMatch(unittest.TestCase):
                 query.in_.return_value = query
                 query.execute.return_value = MagicMock(data=[])
                 return query
+            if name == "assignment_hw_snapshots":
+                query = MagicMock()
+
+                def upsert_snapshots(rows, **kwargs):
+                    self.snapshot_kwargs.append(kwargs)
+                    writes.append("assignment_hw_snapshots.upsert")
+                    incoming = rows if isinstance(rows, list) else [rows]
+                    for row in incoming:
+                        key = (str(row["student_id"]), str(row["assignment_id"]))
+                        already = any(
+                            (str(existing["student_id"]), str(existing["assignment_id"])) == key
+                            for existing in self.snapshot_rows
+                        )
+                        if kwargs.get("ignore_duplicates") and already:
+                            continue
+                        self.snapshot_rows = [
+                            existing for existing in self.snapshot_rows
+                            if (str(existing["student_id"]), str(existing["assignment_id"])) != key
+                        ]
+                        self.snapshot_rows.append(dict(row))
+                    return query
+
+                query.upsert.side_effect = upsert_snapshots
+                query.execute.return_value = MagicMock(data=[])
+                return query
             query = MagicMock()
             query.insert.side_effect = lambda *a, **k: writes.append(name + ".insert") or query
             query.upsert.side_effect = lambda *a, **k: writes.append(name + ".upsert") or query
@@ -1820,6 +1897,7 @@ class TestImportRosterNameMatch(unittest.TestCase):
                     Homework, "get_hw_scores_map_for_assignment", return_value=hw_map
                 ), \
                 unittest.mock.patch.object(r, "supabase_admin", sa), \
+                unittest.mock.patch.object(models, "supabase_admin", sa), \
                 unittest.mock.patch("app.helpers.lo_import.supabase_admin", sa):
             rv = client.post(
                 "/api/import-grades",
@@ -2072,6 +2150,136 @@ class TestImportRosterNameMatch(unittest.TestCase):
         self.assertEqual(rv.status_code, 200)
         self.assertEqual(self.hw_upserts, [])
         self.assertNotIn("homework_scores.upsert", writes)
+        self.assertEqual(self.snapshot_rows[0]["score_pct"], 70)
+
+    def test_changed_live_score_leaves_the_first_snapshot(self):
+        enrolled = self._enrolled_jane()
+        first, _, _, _ = self._post_grade_import(
+            [{"name": "Doe, Jane", "grades": {"D1": "M"}, "homework_pct": "40"}],
+            enrolled,
+        )
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(self.snapshot_rows[0]["score_pct"], 40)
+        second, _, writes, _ = self._post_grade_import(
+            [{"name": "Doe, Jane", "grades": {"D1": "M"}, "homework_pct": "90"}],
+            enrolled,
+            hw_map={"stu-1": 40},
+        )
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(self.hw_upserts[0]["score_pct"], 90)
+        self.assertEqual(self.hw_upserts[0]["prev_score_pct"], 40)
+        self.assertEqual(len(self.snapshot_rows), 1)
+        self.assertEqual(self.snapshot_rows[0]["score_pct"], 40)
+        self.assertEqual(self.snapshot_kwargs[-1]["ignore_duplicates"], True)
+        self.assertEqual(
+            self.snapshot_kwargs[-1]["on_conflict"],
+            "student_id,assignment_id",
+        )
+        self.assertIn("assignment_hw_snapshots.upsert", writes)
+
+    def test_blank_homework_cell_snapshots_the_stored_live_score(self):
+        rv, _, writes, _ = self._post_grade_import(
+            [{"name": "Doe, Jane", "grades": {"D1": "A"}, "homework_pct": None}],
+            self._enrolled_jane(),
+            hw_map={"stu-1": 70},
+        )
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(self.hw_upserts, [])
+        self.assertNotIn("homework_scores.upsert", writes)
+        self.assertEqual(self.snapshot_rows, [{
+            "student_id": "stu-1",
+            "class_id": "class-a",
+            "assignment_id": "asg-1",
+            "score_pct": 70,
+        }])
+
+    def test_matched_student_without_a_live_score_writes_no_snapshot(self):
+        rv, _, writes, _ = self._post_grade_import(
+            [{"name": "Doe, Jane", "grades": {"D1": "A"}}],
+            self._enrolled_jane(),
+            hw_map={},
+        )
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(self.snapshot_rows, [])
+        self.assertNotIn("assignment_hw_snapshots.upsert", writes)
+
+    def test_identical_reimport_keeps_the_snapshot_and_skips_the_live_write(self):
+        enrolled = self._enrolled_jane()
+        self._post_grade_import(
+            [{"name": "Doe, Jane", "grades": {"D1": "M"}, "homework_pct": "80"}],
+            enrolled,
+        )
+        rv, _, writes, _ = self._post_grade_import(
+            [{"name": "Doe, Jane", "grades": {"D1": "M"}, "homework_pct": "80"}],
+            enrolled,
+            hw_map={"stu-1": 80},
+        )
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(self.hw_upserts, [])
+        self.assertNotIn("homework_scores.upsert", writes)
+        self.assertEqual(self.snapshot_rows[0]["score_pct"], 80)
+
+    def test_exam_and_mastery_opp_snapshots_are_written_the_same_way(self):
+        import inspect
+        from app.routes import grading as grading_routes
+        read_src = inspect.getsource(Homework.get_assignment_hw_snapshot_map)
+        write_src = inspect.getsource(Homework.upsert_assignment_hw_snapshots)
+        import_src = inspect.getsource(grading_routes.api_import_grades)
+        start = import_src.find("snapshot_rows = []")
+        end = import_src.find("if assignment_id and to_clear_pairs")
+        self.assertGreater(start, -1)
+        self.assertGreater(end, start)
+        for source in (read_src, write_src, import_src[start:end]):
+            self.assertNotIn("assignment_type", source)
+        student = [{
+            "name": "Doe, Jane",
+            "grades": {"D1": "A"},
+            "homework_pct": "40",
+        }]
+        enrolled = self._enrolled_jane()
+        for assignment_id in ("asg-exam", "asg-mastery"):
+            rv, _, _, _ = self._post_grade_import(
+                student,
+                enrolled,
+                extra={"assignment_id": assignment_id},
+            )
+            self.assertEqual(rv.status_code, 200, rv.get_json())
+        by_assignment = {row["assignment_id"]: row for row in self.snapshot_rows}
+        self.assertEqual(set(by_assignment), {"asg-exam", "asg-mastery"})
+        exam_row = by_assignment["asg-exam"]
+        mastery_row = by_assignment["asg-mastery"]
+        self.assertEqual(exam_row["score_pct"], 40)
+        self.assertEqual(mastery_row["score_pct"], 40)
+        self.assertEqual(exam_row["student_id"], mastery_row["student_id"])
+        self.assertEqual(exam_row["class_id"], mastery_row["class_id"])
+        self.assertEqual(set(exam_row), set(mastery_row))
+
+    def test_free_pass_score_is_stored_as_negative_one(self):
+        rv, _, _, _ = self._post_grade_import(
+            [{"name": "Doe, Jane", "grades": {"D1": "A"}, "homework_pct": "-1"}],
+            self._enrolled_jane(),
+        )
+        self.assertEqual(rv.status_code, 200, rv.get_json())
+        self.assertEqual(self.hw_upserts[0]["score_pct"], -1)
+        self.assertEqual(self.hw_upserts[0]["prev_score_pct"], -1)
+        self.assertEqual(self.snapshot_rows, [{
+            "student_id": "stu-1",
+            "class_id": "class-a",
+            "assignment_id": "asg-1",
+            "score_pct": -1,
+        }])
+        self.assertIs(type(self.snapshot_rows[0]["score_pct"]), int)
+
+    def test_stored_free_pass_is_snapshotted_when_the_cell_is_blank(self):
+        rv, _, writes, _ = self._post_grade_import(
+            [{"name": "Doe, Jane", "grades": {"D1": "A"}, "homework_pct": None}],
+            self._enrolled_jane(),
+            hw_map={"stu-1": -1},
+        )
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(self.hw_upserts, [])
+        self.assertNotIn("homework_scores.upsert", writes)
+        self.assertEqual(self.snapshot_rows[0]["score_pct"], -1)
 
     def test_pass_to_zero_keeps_stored_previous(self):
         rv, _, _, _ = self._post_grade_import(

@@ -83,6 +83,7 @@ _RESTORE_TABLES = (
     "assignment_objectives",
     "enrollments",
     "homework_scores",
+    "assignment_hw_snapshots",
     "free_passes",
     "students",
     "grades",

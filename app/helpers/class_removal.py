@@ -87,6 +87,7 @@ def delete_class_rows(class_id: str, changed_by: Optional[str]) -> None:
     _log_grade_deletions(grades, class_id, changed_by)
     delete_in("grades", "assignment_id", assignment_ids)
     delete_in("grades", "learning_objective_id", objective_ids)
+    supabase_admin.table("assignment_hw_snapshots").delete().eq("class_id", class_id).execute()
     supabase_admin.table("homework_scores").delete().eq("class_id", class_id).execute()
     supabase_admin.table("free_passes").delete().eq("class_id", class_id).execute()
     delete_in("assignment_objectives", "assignment_id", assignment_ids)
