@@ -129,6 +129,23 @@ class TestSaveGradesAutoConvertHwGuard(unittest.TestCase):
         self.assertEqual(rv_z.status_code, 200)
         self.assertEqual(rows_z, [])
 
+    def test_mr_under_65_counts_while_m_stays_non_counting(self):
+        rv_mr, rows_mr = self._patched_save_grades_call({"stu-1": 40}, grade="MR")
+        self.assertEqual(rv_mr.status_code, 200)
+        self.assertEqual(rows_mr[0]["top_score"], "MR")
+        self.assertTrue(rows_mr[0]["counts_for_mastery"])
+        self.assertEqual(rows_mr[0]["last_modified_by"], "inst1")
+
+        rv_m, rows_m = self._patched_save_grades_call({"stu-1": 40}, grade="M")
+        self.assertEqual(rv_m.status_code, 200)
+        self.assertEqual(rows_m[0]["top_score"], "M")
+        self.assertFalse(rows_m[0]["counts_for_mastery"])
+
+    def test_missing_hw_still_rejects_mr(self):
+        rv, rows = self._patched_save_grades_call({}, grade="MR")
+        self.assertEqual(rv.status_code, 400)
+        self.assertEqual(rows, [])
+
     def _save_with_type(
         self,
         assignment_type,
@@ -318,6 +335,22 @@ class TestSaveGradesAutoConvertHwGuard(unittest.TestCase):
             self.assertEqual(rv.status_code, 400, (assignment_type, rv.get_json()))
             self.assertEqual(rv.get_json().get("error"), blocked)
             self.assertEqual(upserts, [])
+
+    def test_mr_over_non_counting_m_is_counting(self):
+        rv, upserts = self._save_with_type(
+            "mastery_opp",
+            grade="MR",
+            hw_score=40,
+            auto_convert=True,
+            have_row=True,
+            existing_letter="M",
+            existing_flag=False,
+        )
+        self.assertEqual(rv.status_code, 200, rv.get_json())
+        row = self._one_flag(upserts)
+        self.assertEqual(row["top_score"], "MR")
+        self.assertTrue(row["counts_for_mastery"])
+        self.assertEqual(row["last_modified_by"], "inst1")
 
 
 class TestResetHint(unittest.TestCase):
@@ -521,9 +554,15 @@ class TestAutoConvertPredict(unittest.TestCase):
         open_brace = fn.find("{")
         self.assertGreater(open_brace, -1)
 
+        letter = fn.find(
+            "const letter = String((gradeCellEl && gradeCellEl.dataset.actualGrade) || '').toUpperCase();"
+        )
+        self.assertGreater(letter, -1)
+        self.assertEqual(fn[open_brace + 1:letter].strip(), "")
+        mr_return = fn.find("if (letter === 'MR') return true;", letter)
+        self.assertGreater(mr_return, -1)
         early = fn.find("if (!AUTO_CONVERT_M) return true;")
-        self.assertGreater(early, -1)
-        self.assertEqual(fn[open_brace + 1:early].strip(), "")
+        self.assertGreater(early, mr_return)
         self.assertLess(declared, fn_at)
 
         hw_cell = fn.find("const hwCell = resolveHwCell(sid, gradeCellEl);", early)
@@ -876,11 +915,28 @@ class TestPassScope(unittest.TestCase):
         self.assertEqual(demoted, ["lo-plain"])
         self.assertFalse(by_lo["lo-plain"]["counts_for_mastery"])
         self.assertIsNone(by_lo["lo-plain"]["promoted_by_pass"])
-        self.assertFalse(by_lo["lo-spaced"]["counts_for_mastery"])
-        self.assertIsNone(by_lo["lo-spaced"]["promoted_by_pass"])
+        self.assertTrue(by_lo["lo-spaced"]["counts_for_mastery"])
+        self.assertTrue(by_lo["lo-spaced"]["promoted_by_pass"])
         self.assertTrue(by_lo["lo-kept"]["counts_for_mastery"])
         self.assertIsNone(by_lo["lo-kept"]["promoted_by_pass"])
         self.assertFalse(by_lo["lo-other"]["counts_for_mastery"])
+
+    def test_demote_leaves_a_pass_promoted_mr_counting(self):
+        from app.helpers import free_passes as fp
+        rows = [
+            self._grade("s1", "lo-m", "asg-pass", "M", True, promoted=True),
+            self._grade("s1", "lo-mr", "asg-pass", "MR", True, promoted=True),
+        ]
+        updates = []
+        with self._patch(fp, rows, updates, {"HW 1": ["asg-pass"]}):
+            demoted = fp._demote_pass_promoted_masteries_for_student("class-1", "s1", "asg-pass")
+        self.assertEqual(demoted, ["lo-m"])
+        by_lo = {row["learning_objective_id"]: row for row in rows}
+        self.assertFalse(by_lo["lo-m"]["counts_for_mastery"])
+        self.assertIsNone(by_lo["lo-m"]["promoted_by_pass"])
+        self.assertTrue(by_lo["lo-mr"]["counts_for_mastery"])
+        self.assertTrue(by_lo["lo-mr"]["promoted_by_pass"])
+        self.assertEqual(by_lo["lo-mr"]["top_score"], "MR")
 
     def test_blank_homework_group_returns_only_itself_and_skips_the_sibling_query(self):
         from app.helpers import free_passes as fp
@@ -2059,7 +2115,7 @@ class TestImportRosterNameMatch(unittest.TestCase):
         self.assertEqual(by_lo["lo-m"]["top_score"], "M")
         self.assertFalse(by_lo["lo-m"]["counts_for_mastery"])
         self.assertEqual(by_lo["lo-mr"]["top_score"], "MR")
-        self.assertFalse(by_lo["lo-mr"]["counts_for_mastery"])
+        self.assertTrue(by_lo["lo-mr"]["counts_for_mastery"])
         self.assertNotIn("I", [row["top_score"] for row in grade_rows])
 
     def test_import_i_without_mastery_stores_m_not_the_letter(self):
@@ -2122,6 +2178,28 @@ class TestImportRosterNameMatch(unittest.TestCase):
         self.assertEqual(rv.status_code, 200)
         self.assertEqual(grade_rows[0]["top_score"], "MR")
         self.assertFalse(grade_rows[0]["counts_for_mastery"])
+
+    def test_import_mr_under_65_counts_and_blank_hw_is_skipped(self):
+        rv, _, _, grade_rows = self._post_grade_import(
+            [{"name": "Doe, Jane", "grades": {"D1": "MR"}, "homework_pct": "40"}],
+            self._enrolled_jane(),
+            hw_map={"stu-1": 40},
+        )
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(grade_rows[0]["top_score"], "MR")
+        self.assertTrue(grade_rows[0]["counts_for_mastery"])
+        self.assertEqual(grade_rows[0]["last_modified_by"], "inst1")
+
+        rv_blank, _, _, blank_rows = self._post_grade_import(
+            [{"name": "Doe, Jane", "grades": {"D1": "MR"}}],
+            self._enrolled_jane(),
+            hw_map={},
+        )
+        self.assertEqual(rv_blank.status_code, 200)
+        self.assertEqual(blank_rows, [])
+        body = rv_blank.get_json()
+        self.assertEqual(body["skipped_no_hw"], 1)
+        self.assertIn("no HW score recorded", body["warnings"][0])
 
     def _csv_wizard_source(self):
         path = os.path.join(
@@ -3540,8 +3618,8 @@ class TestFreePassAllowance(unittest.TestCase):
         shared = [row for row in rows if row["learning_objective_id"] == "lo-c"][0]
         self.assertFalse(active["counts_for_mastery"])
         self.assertIsNone(active["promoted_by_pass"])
-        self.assertFalse(shared["counts_for_mastery"])
-        self.assertIsNone(shared["promoted_by_pass"])
+        self.assertTrue(shared["counts_for_mastery"])
+        self.assertTrue(shared["promoted_by_pass"])
         self.assertEqual(active["top_score"], "M")
         self.assertEqual(active["last_modified_by"], "inst-original")
         self.assertIn({"passes_used": 0}, [item["payload"] for item in updates if item["table"] == "free_passes"])

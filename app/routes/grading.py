@@ -268,13 +268,13 @@ def save_grades(class_id):
             sid = it['sid_key']
             key = f"{student_id}|{lo_id}"
 
-            # counts_for_mastery semantics: only meaningful when the saved
-            # letter is M or MR. Default True for everything else so the column
-            # stays simple. Non-counting status is FIRST-ENTRY-ONLY: once a row
-            # holds M/MR with a flag, re-saving M/MR keeps the existing flag,
-            # even if HW% has changed.
+            # counts_for_mastery is meaningful for M and MR. An MR that passes
+            # the existing checks always counts. Auto-convert applies to M
+            # only, and a re-saved M keeps the stored flag.
             counts_for_mastery = True
-            if normalized in ('M', 'MR'):
+            if normalized == 'MR':
+                counts_for_mastery = True
+            elif normalized == 'M':
                 existing = existing_by_key.get(key)
                 existing_top = (existing or {}).get('top_score')
                 fresh = key in reset_cells
@@ -835,11 +835,16 @@ def api_import_grades():
             )
             if letter == "I":
                 stored_letter = str((existing or {}).get("top_score") or "").strip()
-                if stored_letter in ("M", "MR"):
-                    letter = stored_letter
+                if stored_letter == "MR":
+                    letter = "MR"
+                    prev_flag = (existing or {}).get("counts_for_mastery")
+                    counts_for_mastery = True if prev_flag is None else bool(prev_flag)
+                elif stored_letter == "M":
+                    letter = "M"
+                    counts_for_mastery = False
                 else:
                     letter = "M"
-                counts_for_mastery = False
+                    counts_for_mastery = False
             elif existing:
                 prev_flag = existing.get("counts_for_mastery")
                 counts_for_mastery = True if prev_flag is None else bool(prev_flag)

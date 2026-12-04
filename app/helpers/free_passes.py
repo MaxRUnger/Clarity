@@ -92,7 +92,7 @@ def _promote_non_counting_masteries_for_student(class_id: str, student_id: str, 
 
 
 def _demote_pass_promoted_masteries_for_student(class_id: str, student_id: str, assignment_id: str) -> list:
-    """Return active-assignment LO ids demoted. The write covers the whole group."""
+    """Return active-assignment M ids demoted. An MR stays counting."""
     ids = _assignment_ids_sharing_homework_group(class_id, assignment_id)
     if not ids:
         return []
@@ -101,7 +101,7 @@ def _demote_pass_promoted_masteries_for_student(class_id: str, student_id: str, 
         .select("learning_objective_id, assignment_id")
         .eq("student_id", student_id)
         .in_("assignment_id", ids)
-        .in_("top_score", ["M", "MR"])
+        .in_("top_score", ["M"])
         .eq("counts_for_mastery", True)
         .eq("promoted_by_pass", True)
         .execute()
@@ -114,7 +114,7 @@ def _demote_pass_promoted_masteries_for_student(class_id: str, student_id: str, 
         .update({"counts_for_mastery": False, "promoted_by_pass": None})
         .eq("student_id", student_id)
         .in_("assignment_id", ids)
-        .in_("top_score", ["M", "MR"])
+        .in_("top_score", ["M"])
         .eq("counts_for_mastery", True)
         .eq("promoted_by_pass", True)
         .execute()

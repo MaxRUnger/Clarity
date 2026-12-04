@@ -364,12 +364,13 @@ function syncHomeworkPassControl() {
 }
 
 /**
- * Live-DOM HW eligibility check, used only to PREDICT counts_for_mastery on a
- * brand-new M/MR keystroke before the server has had a chance to persist the
- * flag. The persisted flag (data-counts-for-mastery) is the source of truth
- * for already-saved rows; this function never re-evaluates them.
+ * Live-DOM HW eligibility check, used to PREDICT counts_for_mastery before the
+ * server has persisted the flag. An MR is always predicted as counting. A new
+ * M still follows auto-convert, so homework under 65 is predicted non-counting.
  */
 function predictCountsForMasteryFromCurrentHw(studentId, gradeCellEl) {
+  const letter = String((gradeCellEl && gradeCellEl.dataset.actualGrade) || '').toUpperCase();
+  if (letter === 'MR') return true;
   if (!AUTO_CONVERT_M) return true;
   if (selectedAssignmentIsExam()) return true;
   const sid = String(studentId || '');
@@ -417,8 +418,8 @@ function applyCountsForMasteryOnEdit(cell, rawGrade, prevGrade) {
   const prev = String(prevGrade || '').toUpperCase();
   const hadMasteryAlready = (prev === 'M' || prev === 'MR') &&
     (cell.dataset.countsForMastery === '0' || cell.dataset.countsForMastery === '1');
-  if (hadMasteryAlready) {
-    // Sticky: keep the original flag from when M was first entered.
+  if (hadMasteryAlready && g !== 'MR') {
+    // Sticky for M: keep the stored flag. An MR always re-predicts as counting.
     return;
   }
   const sid = String(cell.dataset.studentId || '');
