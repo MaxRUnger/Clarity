@@ -53,15 +53,27 @@
   height: 0;
 }
 
-/* Pin the HW % column so it doesn't drift when scrolling LO columns. */
+/* Pin the snapshot column and the live HW column so they stay with the student column. */
 #graderTableScrollWrap {
   --student-col-width: 200px; /* fallback; set precisely via JS */
+  --hw-snapshot-col-width: 72px;
+}
+#graderTable th[data-hw-snapshot-col-header],
+#graderTable td[data-hw-snapshot-cell] {
+  position: sticky;
+  left: var(--student-col-width);
+  z-index: 13;
+  background: #ffffff;
+}
+.dark #graderTable th[data-hw-snapshot-col-header],
+.dark #graderTable td[data-hw-snapshot-cell] {
+  background: #1e293b;
 }
 #graderTable th[data-hw-col-header],
 #graderTable td[data-hw-cell] {
   position: sticky;
-  left: var(--student-col-width);
-  z-index: 12; /* below the Student sticky column */
+  left: calc(var(--student-col-width) + var(--hw-snapshot-col-width));
+  z-index: 12;
   background: #ffffff;
 }
 .dark #graderTable th[data-hw-col-header],
@@ -91,6 +103,8 @@
    and let LO columns use natural widths; horizontal scroll shows extra columns. */
 #graderTable thead th.sticky,
 #graderTable tbody td.sticky,
+#graderTable th[data-hw-snapshot-col-header],
+#graderTable td[data-hw-snapshot-cell],
 #graderTable th[data-hw-col-header],
 #graderTable td[data-hw-cell] {
   width: 1%;

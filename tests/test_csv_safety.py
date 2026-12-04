@@ -130,7 +130,7 @@ class TestFormulaWriters(unittest.TestCase):
                     Homework, "get_hw_scores_map_for_assignment",
                     return_value=hw,
                 ), unittest.mock.patch.object(
-                    Homework, "get_hw_prev_scores_map_for_assignment",
+                    Homework, "get_assignment_hw_snapshot_map",
                     return_value=prev,
                 ), unittest.mock.patch(
                     "app.helpers.archive_export._gradesheet_letter_map_for_assignment",
@@ -175,8 +175,8 @@ class TestFormulaWriters(unittest.TestCase):
         parsed = list(csv.reader(io.StringIO(text.lstrip("\ufeff"))))
         header = next(row for row in parsed if row and row[0] == "Student Name")
         data = next(row for row in parsed if row and "Doe, Jane" in row[0])
-        self.assertEqual(data[header.index("HW prev")], "-1")
-        self.assertEqual(data[header.index("HW")], "-1")
+        self.assertEqual(data[header.index("HW %")], "-1")
+        self.assertEqual(data[header.index("HW % (CUR)")], "-1")
 
 
 class TestFormulaImportRoundTrip(unittest.TestCase):

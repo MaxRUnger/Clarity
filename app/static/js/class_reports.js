@@ -211,7 +211,7 @@ function fetchHwScoresForAssignment(assignmentId, scopeAssignmentId, renderAssig
   if (__assignmentGradesCache.has(cacheKey)) {
     const cached = __assignmentGradesCache.get(cacheKey);
     _applyHwScoresInScope(scope, cached.hwScores);
-    _applyHwPrevScoresInScope(prevScope, cached.hwPrevScores);
+    _applyHwPrevScoresInScope(prevScope, cached.hwSnapshots);
     if (renderAssignmentGrades) {
       _applyAssignmentGradesInScope(scopeAssignmentId, cached.gradesMap, cached.countsMap);
     }
@@ -225,13 +225,13 @@ function fetchHwScoresForAssignment(assignmentId, scopeAssignmentId, renderAssig
       if (!data.success) return;
       const payload = {
         hwScores: data.hw_scores || {},
-        hwPrevScores: data.hw_prev_scores || {},
+        hwSnapshots: data.hw_snapshots || {},
         countsMap: data.counts_for_mastery_map || {},
         gradesMap: data.grades || {},
       };
       __assignmentGradesCache.set(cacheKey, payload);
       _applyHwScoresInScope(scope, payload.hwScores);
-      _applyHwPrevScoresInScope(prevScope, payload.hwPrevScores);
+      _applyHwPrevScoresInScope(prevScope, payload.hwSnapshots);
       if (renderAssignmentGrades) {
         _applyAssignmentGradesInScope(scopeAssignmentId, payload.gradesMap, payload.countsMap);
       }
@@ -559,8 +559,8 @@ function renderAllAssignmentsView(typeFilter) {
     html += '      <thead><tr class="border-b border-slate-200 dark:border-slate-700">';
     html += '        <th class="text-left px-3 py-2 font-medium text-slate-500 dark:text-slate-400 w-48">Student</th>';
     html += '        <th class="text-center px-2 py-2 font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap print:hidden" data-email-col>Email</th>';
-    html += '        <th class="text-center px-2 py-2 font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap" data-hw-prev-col-header>HW % prev</th>';
-    html += '        <th class="text-center px-2 py-2 font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap" data-hw-col-header>HW %</th>';
+    html += '        <th class="text-center px-2 py-2 font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap" data-hw-prev-col-header>HW %</th>';
+    html += '        <th class="text-center px-2 py-2 font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap" data-hw-col-header>HW % (CUR)</th>';
     loMeta.forEach(function (lo) {
       html += '        <th class="text-center px-3 py-3 font-medium text-slate-500 dark:text-slate-400 text-xs" data-lo-id="' + escapeHtml(lo.id) + '"><div class="text-xs font-bold text-slate-800 dark:text-white">' + escapeHtml(lo.code) + '</div></th>';
     });
@@ -1053,7 +1053,7 @@ async function exportGradeSheetPdf(btn) {
 
     let assignmentGrades = {};
     let assignmentCountsForMastery = {};
-    let assignmentHwPrev = {};
+    let assignmentHwSnapshots = {};
     try {
       const res = await fetch(`/api/class/${classId}/assignment/${exportAssignmentId}/grades`, {
         credentials: 'same-origin'
@@ -1064,7 +1064,7 @@ async function exportGradeSheetPdf(btn) {
       }
       assignmentGrades = data.grades || {};
       assignmentCountsForMastery = data.counts_for_mastery_map || {};
-      assignmentHwPrev = data.hw_prev_scores || {};
+      assignmentHwSnapshots = data.hw_snapshots || {};
     } catch (e) {
       alert('Could not load saved assignment grades for export.');
       return;
@@ -1137,8 +1137,8 @@ async function exportGradeSheetPdf(btn) {
       }
       for (let colIdx = 0; colIdx < rowVals.length; colIdx++) {
         if (!headerPrev[colIdx]) continue;
-        const raw = (sid && Object.prototype.hasOwnProperty.call(assignmentHwPrev, sid))
-          ? assignmentHwPrev[sid]
+        const raw = (sid && Object.prototype.hasOwnProperty.call(assignmentHwSnapshots, sid))
+          ? assignmentHwSnapshots[sid]
           : null;
         rowVals[colIdx] = formatHwPrevScore(raw);
       }

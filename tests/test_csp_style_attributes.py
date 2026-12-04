@@ -244,13 +244,13 @@ class TestCspStyleAttributes(unittest.TestCase):
                 "js/session_timeout.js') }}?v=2",
             ),
             "app/templates/classes/class_speed_grader.html": (
-                "js/class_speed_grader.js') }}?v=13",
+                "js/class_speed_grader.js') }}?v=14",
             ),
             "app/templates/classes/class_reports.html": (
-                "js/class_reports.js') }}?v=3",
+                "js/class_reports.js') }}?v=4",
             ),
             "app/templates/classes/update_grade.html": (
-                "js/csv_wizard.js') }}?v=25",
+                "js/csv_wizard.js') }}?v=26",
             ),
         }
         for rel, needles in expected.items():

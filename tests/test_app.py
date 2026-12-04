@@ -130,10 +130,21 @@ class TestHomeworkImportSheetColumn(unittest.TestCase):
 
     def test_is_import_sheet_hw_column(self):
         self.assertTrue(Homework.is_import_sheet_hw_column("HW"))
+        self.assertTrue(Homework.is_import_sheet_hw_column("HW CUR"))
+        self.assertTrue(Homework.is_import_sheet_hw_column("HW% (CUR)"))
+        self.assertTrue(Homework.is_import_sheet_hw_column("HW %(CUR)"))
+        self.assertTrue(Homework.is_import_sheet_hw_column("HW%(CUR)"))
+        self.assertTrue(Homework.is_import_sheet_hw_column("HW % ( CUR )"))
         self.assertTrue(Homework.is_import_sheet_hw_column("  HW%  "))
         self.assertTrue(Homework.is_import_sheet_hw_column("Homework"))
         self.assertTrue(Homework.is_import_sheet_hw_column("HW1"))
+        self.assertFalse(Homework.is_import_sheet_hw_column("HW %"))
+        self.assertFalse(Homework.is_import_sheet_hw_column("  HW %  "))
         self.assertFalse(Homework.is_import_sheet_hw_column("HW prev"))
+        self.assertTrue(Homework.is_hw_prev_header("HW %"))
+        self.assertTrue(Homework.is_hw_prev_header("HW prev"))
+        self.assertFalse(Homework.is_hw_prev_header("HW % (CUR)"))
+        self.assertFalse(Homework.is_hw_prev_header("HW %(CUR)"))
         self.assertFalse(Homework.is_import_sheet_hw_column("EX1"))
         self.assertFalse(Homework.is_import_sheet_hw_column("A7"))
 
@@ -1462,14 +1473,14 @@ class TestGradesheetExportPrefill(unittest.TestCase):
         )
         filled_rows = list(csv.reader(io.StringIO(filled.lstrip("\ufeff"))))
         filled_header = next(row for row in filled_rows if row and row[0] == "Student Name")
-        self.assertEqual(filled_header[:3], ["Student Name", "HW prev", "HW"])
+        self.assertEqual(filled_header[:3], ["Student Name", "HW %", "HW % (CUR)"])
         blank_rows = _gradesheet_csv_data_rows(students, los, hw_map, {})
         blank = _build_gradesheet_csv_text(
             "Quiz 1", "2026-08-20", ["D1"], blank_rows, True, False
         )
         blank_parsed = list(csv.reader(io.StringIO(blank.lstrip("\ufeff"))))
         blank_header = next(row for row in blank_parsed if row and row[0] == "Student Name")
-        self.assertEqual(blank_header, ["Student Name", "HW", "D1"])
+        self.assertEqual(blank_header, ["Student Name", "HW % (CUR)", "D1"])
         self.assertNotIn("HW prev", blank_header)
 
     def test_parser_ignores_hw_prev_cells_including_between_objectives(self):
@@ -1660,6 +1671,119 @@ class TestGradesheetExportPrefill(unittest.TestCase):
         payload, err = parse_blank_gradesheet_csv_text(text, ["D1"])
         self.assertIsNone(payload)
         self.assertEqual(err, _GRADESHEET_HEADER_ERROR)
+
+    def test_each_live_header_variant_parses_the_live_cell(self):
+        vendors = ["D1"]
+        for header in (
+            "HW",
+            "HW CUR",
+            "HW% (CUR)",
+            "HW %(CUR)",
+            "HW%(CUR)",
+            "HW % ( CUR )",
+            "HW % (CUR)",
+        ):
+            text = (
+                "Assignment,Quiz 1\n"
+                "Date,2026-08-20\n"
+                "\n"
+                "Student Name,%s,D1\n"
+                "Doe Jane,80,M\n"
+            ) % header
+            payload, err = parse_blank_gradesheet_csv_text(text, vendors)
+            self.assertIsNone(err, header)
+            self.assertEqual(payload["students"][0]["homework_pct"], "80")
+            self.assertEqual(payload["students"][0]["grades"], {"D1": "M"})
+            self.assertEqual(payload["homework_column"], header.strip())
+
+    def test_old_official_hw_prev_file_still_imports_the_live_cell(self):
+        text = (
+            "Assignment,Quiz 1\n"
+            "Date,2026-08-20\n"
+            "\n"
+            "Student Name,HW prev,HW,D1\n"
+            "Doe Jane,10,80,M\n"
+        )
+        payload, err = parse_blank_gradesheet_csv_text(text, ["D1"])
+        self.assertIsNone(err)
+        self.assertEqual(payload["students"][0]["homework_pct"], "80")
+        self.assertEqual(payload["students"][0]["grades"], {"D1": "M"})
+        self.assertEqual(payload["homework_column"], "HW")
+        self.assertNotIn("HW prev", payload["learning_objectives"])
+
+    def test_snapshot_header_alone_is_rejected(self):
+        text = (
+            "Assignment,Quiz 1\n"
+            "Date,2026-08-20\n"
+            "\n"
+            "Student Name,HW %,D1\n"
+            "Doe Jane,40,M\n"
+        )
+        payload, err = parse_blank_gradesheet_csv_text(text, ["D1"])
+        self.assertIsNone(payload)
+        self.assertEqual(err, _GRADESHEET_HEADER_ERROR)
+
+    def test_snapshot_plus_current_reads_only_the_live_column(self):
+        text = (
+            "Assignment,Quiz 1\n"
+            "Date,2026-08-20\n"
+            "\n"
+            "Student Name,HW %,HW % (CUR),D1\n"
+            "Doe Jane,40,90,M\n"
+        )
+        payload, err = parse_blank_gradesheet_csv_text(text, ["D1"])
+        self.assertIsNone(err)
+        self.assertEqual(payload["homework_column"], "HW % (CUR)")
+        self.assertEqual(payload["students"][0]["homework_pct"], "90")
+        self.assertEqual(payload["students"][0]["grades"], {"D1": "M"})
+        self.assertNotIn("HW %", payload["learning_objectives"])
+
+    def test_bare_hw_plus_current_header_are_rejected(self):
+        text = (
+            "Assignment,Quiz 1\n"
+            "Date,2026-08-20\n"
+            "\n"
+            "Student Name,HW,HW % (CUR),D1\n"
+            "Doe Jane,80,90,M\n"
+        )
+        payload, err = parse_blank_gradesheet_csv_text(text, ["D1"])
+        self.assertIsNone(payload)
+        self.assertEqual(err, _GRADESHEET_HEADER_ERROR)
+
+    def test_snapshot_column_matches_for_exam_and_mastery_opp_exports(self):
+        import csv
+        import inspect
+        students = [{"id": "stu-1", "full_name": "Doe, Jane"}]
+        los = [{"id": "lo-d1", "vendor_code": "D1"}]
+        rows = _gradesheet_csv_data_rows(
+            students, los, {"stu-1": 90}, {("stu-1", "lo-d1"): "M"}, True, {"stu-1": 40}
+        )
+        exam = _build_gradesheet_csv_text("Exam 1", "2026-08-20", ["D1"], rows, False, True)
+        mastery = _build_gradesheet_csv_text("Quiz 1", "2026-08-20", ["D1"], rows, False, True)
+        exam_parsed = list(csv.reader(io.StringIO(exam.lstrip("\ufeff"))))
+        mastery_parsed = list(csv.reader(io.StringIO(mastery.lstrip("\ufeff"))))
+        exam_header = next(row for row in exam_parsed if row and row[0] == "Student Name")
+        mastery_header = next(row for row in mastery_parsed if row and row[0] == "Student Name")
+        self.assertEqual(exam_header, mastery_header)
+        self.assertEqual(exam_header[:3], ["Student Name", "HW %", "HW % (CUR)"])
+        exam_data = next(row for row in exam_parsed if row and row[0] == "Doe, Jane")
+        mastery_data = next(row for row in mastery_parsed if row and row[0] == "Doe, Jane")
+        self.assertEqual(exam_data, ["Doe, Jane", "40", "90", "M"])
+        self.assertEqual(mastery_data, exam_data)
+        blank = _build_gradesheet_csv_text(
+            "Exam 1",
+            "2026-08-20",
+            ["D1"],
+            _gradesheet_csv_data_rows(students, los, {"stu-1": 90}, {}),
+            True,
+            False,
+        )
+        blank_header = next(
+            row for row in csv.reader(io.StringIO(blank.lstrip("\ufeff")))
+            if row and row[0] == "Student Name"
+        )
+        self.assertEqual(blank_header, ["Student Name", "HW % (CUR)", "D1"])
+        self.assertNotIn("assignment_type", inspect.getsource(_build_gradesheet_csv_text))
 
 
 class _PagingResult:
@@ -2609,7 +2733,9 @@ class TestClassHeaderTitle(unittest.TestCase):
             self.assertEqual(len(row), len(printable[0]))
             self.assertEqual(sum(1 for cell in row if "data-hw-prev-cell" in cell), 1)
         self.assertEqual(sum(1 for cell in printable[0] if "data-hw-prev-col-header" in cell), 1)
-        self.assertEqual(html.count("HW % prev"), 1)
+        self.assertEqual(html.count(">HW %</th>"), 1)
+        self.assertEqual(html.count(">HW % (CUR)</th>"), 1)
+        self.assertNotIn("HW % prev", html)
         self.assertIn("data-hw-prev-col-header", html)
         reports_path = os.path.join(
             os.path.dirname(__file__), "..", "app", "static", "css", "class_reports_print.css",
@@ -2628,11 +2754,14 @@ class TestClassHeaderTitle(unittest.TestCase):
             page_js = handle.read()
         self.assertIn("function formatHwPrevScore", page_js)
         self.assertIn("function exportGradeSheetPdf", page_js)
-        self.assertIn("assignmentHwPrev", page_js)
+        self.assertIn("assignmentHwSnapshots = data.hw_snapshots", page_js)
         self.assertIn("columnStyles", page_js)
         self.assertIn("function applySinglePagePrintScale", page_js)
         self.assertIn("pageHeightPx", page_js)
-        self.assertEqual(page_js.count("HW % prev"), 1)
+        self.assertEqual(page_js.count("data-hw-prev-col-header>HW %</th>"), 1)
+        self.assertEqual(page_js.count("data-hw-col-header>HW % (CUR)</th>"), 1)
+        self.assertIn("hwSnapshots: data.hw_snapshots", page_js)
+        self.assertNotIn("HW % prev", page_js)
         self.assertNotIn("th:nth-child(2)", page_js)
 
     def test_reports_q_uses_yellow_and_paper_text_stays_black(self):

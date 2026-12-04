@@ -164,7 +164,7 @@ def _csv_row_is_blank(cells: List[str]) -> bool:
 
 
 _GRADESHEET_HEADER_ERROR = (
-    "The header row must start with Student Name,HW followed by learning-objective codes."
+    "The header row must start with Student Name and contain exactly one live homework column: HW or HW % (CUR)."
 )
 
 _NOT_GRADESHEET_EXPORT = (
@@ -233,10 +233,13 @@ def parse_blank_gradesheet_csv_text(
     ):
         return None, _GRADESHEET_HEADER_ERROR
 
-    hw_indexes = [
-        idx for idx, col in enumerate(header)
-        if idx > 0 and col and col.strip().lower() == "hw"
-    ]
+    hw_indexes = []
+    for idx, col in enumerate(header):
+        if idx == 0 or not col or Homework.is_hw_prev_header(col):
+            continue
+        compact = re.sub(r"\s+", "", col.strip()).lower()
+        if compact in Homework.LIVE_HW_HEADER_KEYS:
+            hw_indexes.append(idx)
     if len(hw_indexes) != 1:
         return None, _GRADESHEET_HEADER_ERROR
     hw_idx = hw_indexes[0]
@@ -310,7 +313,7 @@ def parse_blank_gradesheet_csv_text(
         "assignment_name": assignment_name,
         "date_value": r1[1] if len(r1) > 1 else "",
         "learning_objectives": lo_headers,
-        "homework_column": "HW",
+        "homework_column": header[hw_idx].strip(),
         "students": students,
         "extraction_path": "csv",
     }, None

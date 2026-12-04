@@ -174,8 +174,8 @@
                   Email All
                 </button>
               </th>
-              <th class="text-center px-2 py-2 font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap" data-hw-prev-col-header>HW % prev</th>
-              <th class="text-center px-2 py-2 font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap" data-hw-col-header>HW %</th>
+              <th class="text-center px-2 py-2 font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap" data-hw-prev-col-header>HW %</th>
+              <th class="text-center px-2 py-2 font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap" data-hw-col-header>HW % (CUR)</th>
               {% for lo in learning_objectives %}
               <th class="text-center px-3 py-3 font-medium text-slate-500 dark:text-slate-400 text-xs" data-lo-id="{{ lo.id }}">
                 <div class="text-xs font-bold text-slate-800 dark:text-white">{{ lo.vendor_code }}</div>
@@ -291,5 +291,5 @@
 <script src="{{ url_for('static', filename='js/vendor/jspdf.umd.min.js') }}"></script>
 <script src="{{ url_for('static', filename='js/vendor/jspdf.plugin.autotable.min.js') }}"></script>
 
-<script src="{{ url_for('static', filename='js/class_reports.js') }}?v=3"></script>
+<script src="{{ url_for('static', filename='js/class_reports.js') }}?v=4"></script>
 {% endblock %}

@@ -80,8 +80,8 @@ def _build_gradesheet_csv_text(
     writer.writerow(csv_safe_row([]))
     header = ["Student Name"]
     if include_hw_prev:
-        header.append(Homework.HW_PREV_HEADER)
-    header.append("HW")
+        header.append(Homework.HW_SNAPSHOT_HEADER)
+    header.append(Homework.HW_CURRENT_HEADER)
     header.extend(vendor_codes)
     writer.writerow(csv_safe_row(header))
     for data_row in data_rows:

@@ -75,6 +75,11 @@ const AUTO_CONVERT_M = JSON.parse(document.getElementById('autoConvertMJson').te
     if (!studentTh) return;
     const w = Math.ceil(studentTh.getBoundingClientRect().width);
     scrollWrap.style.setProperty('--student-col-width', w + 'px');
+    const snapshotTh = document.querySelector('#graderTable thead th[data-hw-snapshot-col-header]');
+    if (snapshotTh) {
+      const snapshotWidth = Math.ceil(snapshotTh.getBoundingClientRect().width);
+      scrollWrap.style.setProperty('--hw-snapshot-col-width', snapshotWidth + 'px');
+    }
   }
 
   window.addEventListener('resize', update);
@@ -260,6 +265,23 @@ function coerceStudentKeyedMap(raw) {
   return out;
 }
 
+function fillHwSnapshotCells(snapshots) {
+  const map = coerceStudentKeyedMap(snapshots || {});
+  const passHtml = '<span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-sky-600 text-white" title="Free pass used for this assignment">HW Pass</span>';
+  document.querySelectorAll('td[data-hw-snapshot-cell]').forEach(function (cell) {
+    const sid = normalizeStudentKeyForMap(cell.getAttribute('data-student-id'));
+    const present = !!(sid && Object.prototype.hasOwnProperty.call(map, sid));
+    const score = present ? map[sid] : null;
+    if (score === -1 || score === '-1') {
+      cell.innerHTML = passHtml;
+      return;
+    }
+    cell.textContent = (present && score !== null && score !== undefined && score !== '')
+      ? String(score)
+      : '';
+  });
+}
+
 function studentHasRecordedHwScore(hwMap, studentId) {
   const sid = normalizeStudentKeyForMap(studentId);
   if (!sid || !hwMap || typeof hwMap !== 'object') return false;
@@ -294,7 +316,7 @@ function applyHwGradeLockForStudent(studentId) {
   } catch (e) {
     return;
   }
-  const lockTitle = 'Enter a homework % before grading. Absent (A) is still allowed.';
+  const lockTitle = 'Enter HW % (CUR) before grading. Absent (A) is still allowed.';
   if (selectedAssignmentIsExam()) {
     cells.forEach(function (cell) {
       cell.classList.remove('hw-lock-no-score');
@@ -1020,6 +1042,7 @@ function filterByAssignment() {
       const hwScores = coerceStudentKeyedMap(data.hw_scores || {});
       hwScoresMap = hwScores;
       populateHwScoreInputs(hwScores);
+      fillHwSnapshotCells(data.hw_snapshots || {});
       applyAllHwGradeLocks();
       if (window.graderTableSyncScrollMetrics) {
         window.requestAnimationFrame(window.graderTableSyncScrollMetrics);

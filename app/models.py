@@ -438,26 +438,33 @@ class Homework:
         return aid or None
 
     HW_PREV_HEADER = "HW prev"
+    HW_SNAPSHOT_HEADER = "HW %"
+    HW_CURRENT_HEADER = "HW % (CUR)"
+    LIVE_HW_HEADER_KEYS = ("hw", "hwcur", "hw%(cur)")
 
     @staticmethod
     def is_hw_prev_header(name) -> bool:
-        """True for the read-only previous-score column, which is not a homework score or an objective."""
+        """True only for the snapshot header "HW %" or the old "HW prev" column."""
         if name is None:
             return False
-        s = re.sub(r"\s+", " ", str(name).strip())
-        return bool(s) and s.lower() == Homework.HW_PREV_HEADER.lower()
+        collapsed = re.sub(r"\s+", " ", str(name).strip()).lower()
+        return collapsed in ("hw %", "hw prev")
 
     @staticmethod
     def is_import_sheet_hw_column(name) -> bool:
-        """True for sheet headers that represent homework / assignment percentage, not a mastery LO.
+        """True for sheet headers that represent the live homework score, not a mastery LO.
 
         Used by the grade-import API so a column like "HW" or "Homework %"
         is stored in homework_scores instead of learning-objective grades.
+        Exact "HW %" is the snapshot column. Live headers match with all whitespace removed.
         """
         if not name or not str(name).strip():
             return False
         if Homework.is_hw_prev_header(name):
             return False
+        compact = re.sub(r"\s+", "", str(name).strip()).lower()
+        if compact in Homework.LIVE_HW_HEADER_KEYS:
+            return True
         s = re.sub(r"[%_]+", " ", str(name).strip(), flags=re.I)
         s = re.sub(r"\s+", " ", s).strip()
         n = s.upper()
@@ -465,7 +472,7 @@ class Homework:
             return False
         if n in (
             "H", "HW", "H W", "HOMEWORK", "HOME WORK", "HOME-WORK", "H WORK",
-            "HW SCORE", "HW PCT", "HW PCTG", "HWPCT", "HWPCTG", "HW %",
+            "HW SCORE", "HW PCT", "HW PCTG", "HWPCT", "HWPCTG",
         ):
             return True
         if n.startswith("HOMEWORK") or "HOMEWORK" in n:

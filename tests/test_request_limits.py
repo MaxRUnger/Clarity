@@ -212,7 +212,7 @@ class TestCacheControl(unittest.TestCase):
                 unittest.mock.patch.object(r, "_assignment_belongs_to_class", return_value=True), \
                 unittest.mock.patch.object(r, "_gradesheet_export_bundle", return_value=bundle), \
                 unittest.mock.patch.object(
-                    Homework, "get_hw_prev_scores_map_for_assignment", return_value={}
+                    Homework, "get_assignment_hw_snapshot_map", return_value={}
                 ):
             exported = client.get("/class/c1/assignments/a1/export-csv")
         self.assertEqual(exported.status_code, 200)

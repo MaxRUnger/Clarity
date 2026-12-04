@@ -47,10 +47,9 @@ let assignmentLOs   = [];          // vendor_codes from selected assignment
 let approvedExtraLOs = new Set();  // extra LOs the user approved
 let lastExtraLOList = [];          // from latest runLOComparison (for Select all)
 
-const HW_PREV_HEADER = 'HW prev';
-
 function isHwPrevHeader(lo) {
-  return String(lo == null ? '' : lo).trim().toLowerCase() === HW_PREV_HEADER.toLowerCase();
+  const collapsed = String(lo == null ? '' : lo).trim().toLowerCase().replace(/\s+/g, ' ');
+  return collapsed === 'hw %' || collapsed === 'hw prev';
 }
 
 function isHomeworkHeader(lo) {
@@ -58,9 +57,11 @@ function isHomeworkHeader(lo) {
   if (lo == null || typeof lo !== 'string') return false;
   const raw = lo.trim();
   if (!raw) return false;
+  const compact = raw.toLowerCase().replace(/\s+/g, '');
+  if (compact === 'hw' || compact === 'hwcur' || compact === 'hw%(cur)') return true;
   const n = raw.toUpperCase().replace(/[%_]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (/^HW[-\d]*$/i.test(raw.trim()) || /^HW\d{1,3}$/i.test(raw.trim())) return true;
-  if (['H', 'HW', 'H W', 'HOMEWORK', 'HOME WORK', 'HOME-WORK', 'H WORK', 'HW %', 'HW SCORE', 'HW PCT', 'HW PCTG', 'HWPCT', 'HWPCTG'].includes(n)) return true;
+  if (['H', 'HW', 'H W', 'HOMEWORK', 'HOME WORK', 'HOME-WORK', 'H WORK', 'HW SCORE', 'HW PCT', 'HW PCTG', 'HWPCT', 'HWPCTG'].includes(n)) return true;
   if (n.startsWith('HOMEWORK') || n.includes('HOMEWORK')) return true;
   if (n.startsWith('HW ')) return true;
   return false;

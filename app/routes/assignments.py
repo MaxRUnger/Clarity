@@ -342,7 +342,7 @@ def export_assignment_csv(class_id, assignment_id):
     letter_map = _gradesheet_letter_map_for_assignment(
         assignment_id, students, learning_objectives
     )
-    prev_map = Homework.get_hw_prev_scores_map_for_assignment(class_id, assignment_id)
+    prev_map = Homework.get_assignment_hw_snapshot_map(class_id, assignment_id)
     data_rows = _gradesheet_csv_data_rows(
         students, learning_objectives, hw_map, letter_map, True, prev_map
     )

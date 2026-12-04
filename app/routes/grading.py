@@ -49,7 +49,7 @@ from app.routes.blueprint import main_bp
 logger = logging.getLogger(__name__)
 
 _HW_REQUIRED_FOR_MARK_ERROR = (
-    "Enter a homework % for this student before saving a grade other than A (Absent)."
+    "Enter HW % (CUR) for this student before saving a grade other than A (Absent)."
 )
 
 def _saved_assignment_is_exam(class_id, assignment_id) -> bool:

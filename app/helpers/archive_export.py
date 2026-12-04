@@ -277,7 +277,7 @@ def _write_entry(archive: zipfile.ZipFile, name: str, payload: Any, used: Set[st
 def _assignment_csv(class_id: str, assignment: Dict[str, Any], pool, students) -> str:
     learning_objectives = _objectives_for_assignment(pool, assignment.get("id"))
     hw_map = Homework.get_hw_scores_map_for_assignment(class_id, assignment.get("id"))
-    prev_map = Homework.get_hw_prev_scores_map_for_assignment(class_id, assignment.get("id"))
+    prev_map = Homework.get_assignment_hw_snapshot_map(class_id, assignment.get("id"))
     letter_map = _gradesheet_letter_map_for_assignment(
         assignment.get("id"), students, learning_objectives
     )

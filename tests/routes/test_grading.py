@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock
 
 from app.models import Course, Homework
-from app.helpers.csv_text import MAX_IMPORT_ROWS
+from app.helpers.csv_text import MAX_IMPORT_ROWS, parse_blank_gradesheet_csv_text
 from app.helpers.gradesheet_csv import (
     _enrolled_import_name_index,
     _lookup_enrolled_import_student_id,
@@ -75,7 +75,10 @@ class TestSaveGradesAutoConvertHwGuard(unittest.TestCase):
         self.assertEqual(rows_m, [])
         body = rv_m.get_json()
         self.assertFalse(body.get("success"))
-        self.assertIn("homework", (body.get("error") or "").lower())
+        self.assertEqual(
+            body.get("error"),
+            "Enter HW % (CUR) for this student before saving a grade other than A (Absent).",
+        )
 
         rv_a, rows_a = self._patched_save_grades_call(hw_map={}, grade="A")
         self.assertEqual(rv_a.status_code, 200)
@@ -306,7 +309,7 @@ class TestSaveGradesAutoConvertHwGuard(unittest.TestCase):
 
     def test_exam_blank_homework_allows_m_and_mr(self):
         blocked = (
-            "Enter a homework % for this student before saving a grade other than A (Absent)."
+            "Enter HW % (CUR) for this student before saving a grade other than A (Absent)."
         )
 
         rv, upserts = self._save_with_type("exam", grade="M", hw_score=None, auto_convert=True)
@@ -2281,6 +2284,176 @@ class TestImportRosterNameMatch(unittest.TestCase):
         self.assertNotIn("homework_scores.upsert", writes)
         self.assertEqual(self.snapshot_rows[0]["score_pct"], -1)
 
+    def test_hw_percent_header_is_not_a_live_column(self):
+        import subprocess
+        self.assertFalse(Homework.is_import_sheet_hw_column("HW %"))
+        self.assertTrue(Homework.is_import_sheet_hw_column("HW % (CUR)"))
+        self.assertTrue(Homework.is_import_sheet_hw_column("HW %(CUR)"))
+        self.assertTrue(Homework.is_import_sheet_hw_column("HW%(CUR)"))
+        self.assertTrue(Homework.is_import_sheet_hw_column("HW % ( CUR )"))
+        self.assertTrue(Homework.is_import_sheet_hw_column("HW CUR"))
+        self.assertTrue(Homework.is_import_sheet_hw_column("HW"))
+        path = os.path.join(
+            os.path.dirname(__file__), "..", "..", "app", "static", "js", "csv_wizard.js",
+        )
+        with open(path, encoding="utf-8") as handle:
+            src = handle.read()
+        start = src.find("function isHwPrevHeader")
+        end = src.find("// FILE UPLOAD HANDLING")
+        script = src[start:end] + """
+const cases = [
+  ['HW', true, false],
+  ['HW CUR', true, false],
+  ['HW% (CUR)', true, false],
+  ['HW %(CUR)', true, false],
+  ['HW%(CUR)', true, false],
+  ['HW % ( CUR )', true, false],
+  ['HW % (CUR)', true, false],
+  ['HW %', false, true],
+  ['HW prev', false, true],
+  ['HW%', true, false]
+];
+for (const row of cases) {
+  if (isHomeworkHeader(row[0]) !== row[1] || isHwPrevHeader(row[0]) !== row[2]) {
+    console.error(JSON.stringify(row));
+    process.exit(1);
+  }
+}
+const grades = { 'HW %': '40' };
+Object.keys(grades).forEach(function (h) {
+  if (isHwPrevHeader(h)) {
+    delete grades[h];
+    return;
+  }
+  if (!isHomeworkHeader(h)) return;
+  grades.homework_pct = grades[h];
+});
+if (Object.prototype.hasOwnProperty.call(grades, 'homework_pct')) process.exit(1);
+if (Object.prototype.hasOwnProperty.call(grades, 'HW %')) process.exit(1);
+"""
+        completed = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_reimport_of_new_export_keeps_live_score_and_snapshot(self):
+        enrolled = self._enrolled_jane()
+        first, _, _, _ = self._post_grade_import(
+            [{"name": "Doe, Jane", "grades": {"D1": "M"}, "homework_pct": "80"}],
+            enrolled,
+        )
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(self.snapshot_rows[0]["score_pct"], 80)
+        exported = (
+            "Assignment,Quiz 1\n"
+            "Date,2026-08-20\n"
+            "\n"
+            "Student Name,HW %,HW % (CUR),D1\n"
+            "\"Doe, Jane\",80,80,M\n"
+        )
+        payload, err = parse_blank_gradesheet_csv_text(exported, ["D1"])
+        self.assertIsNone(err)
+        self.assertEqual(payload["students"][0]["homework_pct"], "80")
+        second, _, writes, _ = self._post_grade_import(
+            payload["students"],
+            enrolled,
+            hw_map={"stu-1": 80},
+        )
+        self.assertEqual(second.status_code, 200, second.get_json())
+        self.assertEqual(self.hw_upserts, [])
+        self.assertNotIn("homework_scores.upsert", writes)
+        self.assertEqual(self.snapshot_rows[0]["score_pct"], 80)
+
+    def test_speed_grader_snapshot_cells_follow_the_selected_assignment(self):
+        import subprocess
+        js_path = os.path.join(
+            os.path.dirname(__file__), "..", "..", "app", "static", "js", "class_speed_grader.js",
+        )
+        html_path = os.path.join(
+            os.path.dirname(__file__), "..", "..", "app", "templates", "classes", "class_speed_grader.html",
+        )
+        with open(js_path, encoding="utf-8") as handle:
+            src = handle.read()
+        with open(html_path, encoding="utf-8") as handle:
+            html = handle.read()
+        snapshot_at = html.find("data-hw-snapshot-col-header")
+        live_at = html.find("data-hw-col-header")
+        self.assertGreater(snapshot_at, html.find("<!-- Student col -->"))
+        self.assertLess(snapshot_at, live_at)
+        self.assertIn(">HW %</span>", html[snapshot_at:live_at])
+        self.assertIn(">HW % (CUR)</span>", html[live_at:html.find("data-lo=", live_at)])
+        cell = html[html.find("data-hw-snapshot-cell"):html.find("data-hw-cell")]
+        self.assertNotIn("<input", cell)
+        self.assertIn("Enter HW % (CUR) before grading. Absent (A) is still allowed.", src)
+        self.assertIn("Enter HW % (CUR) before grading this student. Absent (A) is still allowed.", html)
+        self.assertIn("fillHwSnapshotCells(data.hw_snapshots || {});", src)
+        start = src.find("function normalizeStudentKeyForMap")
+        end = src.find("function studentHasRecordedHwScore")
+        filler = src[start:end]
+        self.assertNotIn("assignment_type", filler)
+        script = filler + r"""
+function cell(id) {
+  return {
+    attrs: { 'data-student-id': id },
+    text: '',
+    html: '',
+    getAttribute(name) { return this.attrs[name]; },
+    set textContent(value) { this.text = String(value); this.html = this.text; },
+    get textContent() { return this.text; },
+    set innerHTML(value) { this.html = String(value); this.text = this.html.replace(/<[^>]+>/g, ''); },
+    get innerHTML() { return this.html; },
+    querySelector() { return null; }
+  };
+}
+const cells = [cell('stu-1'), cell('stu-2')];
+global.document = { querySelectorAll() { return cells; } };
+fillHwSnapshotCells({ 'stu-1': 40 });
+if (cells[0].textContent !== '40') process.exit(1);
+if (cells[1].textContent !== '') process.exit(1);
+if (cells[0].querySelector('input') !== null) process.exit(1);
+fillHwSnapshotCells({ 'stu-2': -1 });
+if (cells[0].textContent !== '') process.exit(1);
+if (cells[1].textContent !== 'HW Pass') process.exit(1);
+if (!cells[1].innerHTML.includes('bg-sky-600')) process.exit(1);
+if (!cells[1].innerHTML.includes('text-white')) process.exit(1);
+if (!cells[1].innerHTML.includes('title="Free pass used for this assignment"')) process.exit(1);
+if (cells[1].querySelector('input') !== null) process.exit(1);
+"""
+        completed = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_reports_snapshot_text_is_blank_or_hw_pass(self):
+        import subprocess
+        path = os.path.join(
+            os.path.dirname(__file__), "..", "..", "app", "static", "js", "class_reports.js",
+        )
+        with open(path, encoding="utf-8") as handle:
+            src = handle.read()
+        start = src.find("const EXAM_HW_MIN")
+        end = src.find("function _applyCountsForMasteryInScope")
+        script = src[start:end] + r"""
+function el(id) {
+  return {
+    attrs: { 'data-student-id': id },
+    textContent: '',
+    className: '',
+    getAttribute(name) { return this.attrs[name]; }
+  };
+}
+const cells = [el('stu-1'), el('stu-2')];
+global.document = { querySelectorAll() { return cells; } };
+_applyHwPrevScoresInScope('.hw-prev-score-display', { 'stu-1': 40, 'stu-2': -1 });
+if (cells[0].textContent !== '40%') process.exit(1);
+if (cells[1].textContent !== 'HW Pass') process.exit(1);
+if (!cells[1].className.includes('bg-sky-600')) process.exit(1);
+if (!cells[1].className.includes('text-white')) process.exit(1);
+_applyHwPrevScoresInScope('.hw-prev-score-display', {});
+if (cells[0].textContent !== '') process.exit(1);
+if (cells[1].textContent !== '') process.exit(1);
+_applyHwScoresInScope('.hw-score-display', {});
+if (cells[0].textContent !== '\u2014') process.exit(1);
+"""
+        completed = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
     def test_pass_to_zero_keeps_stored_previous(self):
         rv, _, _, _ = self._post_grade_import(
             [{"name": "Doe, Jane", "grades": {"D1": "A"}, "homework_pct": "0"}],
@@ -2549,7 +2722,7 @@ class TestUpdateGradeRoster(unittest.TestCase):
             '<script type="application/json" id="classRosterJson">{{ roster|tojson }}</script>',
             src,
         )
-        self.assertIn("csv_wizard.js') }}?v=25", src)
+        self.assertIn("csv_wizard.js') }}?v=26", src)
 
     def test_speed_grader_autosave_runs_when_the_tab_hides(self):
         path = os.path.join(
@@ -2822,7 +2995,7 @@ class TestUpdateGradeRoster(unittest.TestCase):
             template = fh.read()
         with open(os.path.join(root, "static", "js", "csv_wizard.js"), encoding="utf-8") as fh:
             script = fh.read()
-        self.assertIn("js/csv_wizard.js') }}?v=25", template)
+        self.assertIn("js/csv_wizard.js') }}?v=26", template)
         self.assertFalse(os.path.exists(os.path.join(root, "static", "js", "pdf_analyzer.js")))
         for src in (template, script):
             self.assertNotIn("pdfInput", src)

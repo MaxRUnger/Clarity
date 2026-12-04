@@ -135,7 +135,7 @@
     </div>
     {% endif %}
     <p id="hwGradeLockNotice" class="hidden mt-3 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-700/60 rounded-lg px-3 py-2">
-      Enter a homework % before grading this student. Absent (A) is still allowed.
+      Enter HW % (CUR) before grading this student. Absent (A) is still allowed.
     </p>
     <div id="autosaveNotice"
          class="hidden absolute right-4 bottom-3 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
@@ -165,9 +165,11 @@
             <th class="px-4 py-3 text-left text-sm font-semibold text-slate-600 dark:text-slate-300 sticky left-0 bg-white dark:bg-slate-800 z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.06)] min-w-[160px]">
               Student
             </th>
-            <!-- HW % col -->
-            <th class="px-3 py-3 text-center text-sm font-semibold text-slate-600 dark:text-slate-300 min-w-[90px]" data-hw-col-header>
+            <th class="px-2 py-3 text-center text-sm font-semibold text-slate-600 dark:text-slate-300 min-w-[64px]" data-hw-snapshot-col-header>
               <span class="block">HW %</span>
+            </th>
+            <th class="px-3 py-3 text-center text-sm font-semibold text-slate-600 dark:text-slate-300 min-w-[90px]" data-hw-col-header>
+              <span class="block">HW % (CUR)</span>
             </th>
             <!-- LO columns -->
             {% for lo in lo_names %}
@@ -188,7 +190,7 @@
                 <span>{{ student.name }}</span>
               </div>
             </td>
-            <!-- HW % editable -->
+            <td class="px-2 py-3 text-center text-sm text-slate-700 dark:text-slate-200" data-hw-snapshot-cell data-student-id="{{ student.id }}"></td>
             <td class="px-3 py-3 text-center" data-hw-cell>
               <div class="hw-cell" data-student-id="{{ student.id }}">
                 <input type="number" min="0" max="100"
@@ -253,5 +255,5 @@
 <script type="application/json" id="instructorModeJson">{{ instructor_mode | tojson }}</script>
 <script type="application/json" id="classIdJson">{{ class_id | tojson }}</script>
 <script type="application/json" id="autoConvertMJson">{{ (auto_convert_m or false)|tojson }}</script>
-<script src="{{ url_for('static', filename='js/class_speed_grader.js') }}?v=13"></script>
+<script src="{{ url_for('static', filename='js/class_speed_grader.js') }}?v=14"></script>
 {% endblock %}

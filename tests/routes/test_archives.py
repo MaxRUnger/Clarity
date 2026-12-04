@@ -130,7 +130,7 @@ class TestClassArchiveExport(unittest.TestCase):
                         Homework, "get_hw_scores_map_for_assignment", return_value=hw
                     ), \
                     unittest.mock.patch.object(
-                        Homework, "get_hw_prev_scores_map_for_assignment", return_value=prev
+                        Homework, "get_assignment_hw_snapshot_map", return_value=prev
                     ), \
                     unittest.mock.patch(
                         "app.routes.assignments._gradesheet_export_bundle"
@@ -218,7 +218,7 @@ class TestClassArchiveExport(unittest.TestCase):
         quiz2 = archive.read("assignments/Quiz 2_gradesheet.csv").decode("utf-8")
         parsed = list(csv.reader(io.StringIO(quiz2.lstrip("\ufeff"))))
         header = next(row for row in parsed if row and row[0] == "Student Name")
-        self.assertEqual(header[:3], ["Student Name", "HW prev", "HW"])
+        self.assertEqual(header[:3], ["Student Name", "HW %", "HW % (CUR)"])
         muted_row = next(row for row in parsed if row and row[0] == "Muted, Max")
         self.assertEqual(muted_row[3], "")
 
