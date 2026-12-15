@@ -247,7 +247,7 @@ class TestCspStyleAttributes(unittest.TestCase):
                 "js/class_speed_grader.js') }}?v=14",
             ),
             "app/templates/classes/class_reports.html": (
-                "js/class_reports.js') }}?v=4",
+                "js/class_reports.js') }}?v=5",
             ),
             "app/templates/classes/update_grade.html": (
                 "js/csv_wizard.js') }}?v=26",

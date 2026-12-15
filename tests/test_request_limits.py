@@ -164,6 +164,16 @@ class TestHeavyRouteRateLimits(unittest.TestCase):
         self.assertEqual(response.status_code, 429)
         self.assertIn("Rate limit", response.get_json()["error"])
 
+    def test_canvas_export_returns_429(self):
+        response = self._exhausted(
+            "GET", "/class/c1/assignments/a1/export-canvas-csv"
+        )
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(
+            response.get_json()["error"],
+            "Rate limit exceeded. Please retry shortly.",
+        )
+
 
 class TestCacheControl(unittest.TestCase):
     def _session_client(self):
@@ -217,6 +227,192 @@ class TestCacheControl(unittest.TestCase):
             exported = client.get("/class/c1/assignments/a1/export-csv")
         self.assertEqual(exported.status_code, 200)
         self.assertEqual(exported.headers.get("Cache-Control"), "no-store")
+
+    def test_canvas_export_denials_match_the_gradesheet_export(self):
+        from app.routes import assignments as r
+        client = self._session_client()
+        with unittest.mock.patch.object(r, "_instructor_owns_class", return_value=False):
+            sibling = client.get("/class/c1/assignments/a1/export-csv")
+            canvas = client.get("/class/c1/assignments/a1/export-canvas-csv")
+        self.assertEqual(sibling.status_code, 302)
+        self.assertTrue(sibling.headers["Location"].endswith("/instructor/dashboard"))
+        self.assertEqual(canvas.status_code, sibling.status_code)
+        self.assertEqual(canvas.headers["Location"], sibling.headers["Location"])
+        with unittest.mock.patch.object(r, "_instructor_owns_class", return_value=True), \
+                unittest.mock.patch.object(r, "_assignment_belongs_to_class", return_value=False):
+            sibling = client.get("/class/c1/assignments/a1/export-csv")
+            canvas = client.get("/class/c1/assignments/a1/export-canvas-csv")
+        self.assertEqual(sibling.status_code, 302)
+        self.assertTrue(sibling.headers["Location"].endswith("/class/c1/reports"))
+        self.assertEqual(canvas.status_code, sibling.status_code)
+        self.assertEqual(canvas.headers["Location"], sibling.headers["Location"])
+
+    def test_canvas_export_headers_points_and_logs(self):
+        from app.routes import assignments as r
+        client = self._session_client()
+        bundle = (
+            {"name": "Quiz 1"},
+            [{"id": "stu-secret-99", "full_name": "Zed, Marker"}],
+            [{"id": "lo-s1", "vendor_code": "S1"}],
+            {},
+        )
+        grade_map = {
+            ("stu-secret-99", "lo-s1"): {"top_score": "M", "counts_for_mastery": True},
+        }
+        logger, handler, records, previous = _messages("app.routes.assignments")
+        lookup_logger, lookup_handler, lookup_records, lookup_previous = _messages(
+            "app.helpers.gradesheet_lookup"
+        )
+        try:
+            with unittest.mock.patch.object(r, "_instructor_owns_class", return_value=True), \
+                    unittest.mock.patch.object(r, "_assignment_belongs_to_class", return_value=True), \
+                    unittest.mock.patch.object(r, "_gradesheet_export_bundle", return_value=bundle), \
+                    unittest.mock.patch.object(
+                        r, "_canvas_grade_map_for_assignment", return_value=grade_map
+                    ), \
+                    unittest.mock.patch.object(
+                        r, "_stored_canvas_letter_points",
+                        return_value={"M": 9, "P": 2, "R": 4, "RQ": 3, "X": 1, "A": 1},
+                    ), \
+                    unittest.mock.patch.object(
+                        r, "_report_sender_name", return_value="Last, Instructor"
+                    ):
+                exported = client.get("/class/c1/assignments/a1/export-canvas-csv")
+        finally:
+            _stop(logger, handler, previous)
+            _stop(lookup_logger, lookup_handler, lookup_previous)
+        self.assertEqual(exported.status_code, 200)
+        self.assertIn("text/csv", exported.content_type)
+        self.assertIn("utf-8", exported.content_type.lower())
+        self.assertEqual(exported.headers.get("Cache-Control"), "no-store")
+        self.assertIn(
+            'filename="Quiz_1_canvas_report.csv"',
+            exported.headers.get("Content-Disposition"),
+        )
+        body = exported.data
+        self.assertNotEqual(body[:3], b"\xef\xbb\xbf")
+        text = body.decode("utf-8")
+        self.assertNotIn("\ufeff", text)
+        self.assertIn(",M,9,", text)
+        self.assertIn("Zed, Marker", text)
+        log_text = "\n".join(records + lookup_records)
+        self.assertNotIn("Zed, Marker", log_text)
+        self.assertNotIn("stu-secret-99", log_text)
+        self.assertNotIn(",M,9,", log_text)
+
+    def test_canvas_lookup_failures_do_not_return_a_csv(self):
+        from app.routes import assignments as r
+        client = self._session_client()
+        bundle = (
+            {"name": "Quiz 1"},
+            [{"id": "stu-secret-99", "full_name": "Zed, Marker"}],
+            [{"id": "lo-s1", "vendor_code": "S1"}],
+            {},
+        )
+        message = "The Canvas report could not be built. Please try again."
+
+        def attempt(points_effect, grades_effect):
+            logger, handler, records, previous = _messages("app.routes.assignments")
+            lookup_logger, lookup_handler, lookup_records, lookup_previous = _messages(
+                "app.helpers.gradesheet_lookup"
+            )
+            try:
+                with unittest.mock.patch.object(r, "_instructor_owns_class", return_value=True), \
+                        unittest.mock.patch.object(r, "_assignment_belongs_to_class", return_value=True), \
+                        unittest.mock.patch.object(r, "_gradesheet_export_bundle", return_value=bundle), \
+                        unittest.mock.patch.object(r, "_report_sender_name", return_value="Last, Instructor"), \
+                        unittest.mock.patch(
+                            "app.helpers.gradesheet_lookup.fetch_all_rows",
+                            side_effect=grades_effect,
+                        ), \
+                        unittest.mock.patch(
+                            "app.helpers.gradesheet_lookup.supabase_admin",
+                            points_effect,
+                        ):
+                    response = client.get("/class/c1/assignments/a1/export-canvas-csv")
+            finally:
+                _stop(logger, handler, previous)
+                _stop(lookup_logger, lookup_handler, lookup_previous)
+            log_text = "\n".join(records + lookup_records)
+            self.assertNotIn("Zed, Marker", log_text)
+            self.assertNotIn("stu-secret-99", log_text)
+            return response, log_text
+
+        def points_admin(data=None, error=None):
+            admin = unittest.mock.MagicMock()
+            execute = admin.table.return_value.select.return_value.eq.return_value.limit.return_value.execute
+            if error is not None:
+                execute.side_effect = error
+            else:
+                execute.return_value = unittest.mock.MagicMock(data=data)
+            return admin
+
+        def assert_failure(response):
+            self.assertEqual(response.status_code, 302)
+            self.assertTrue(response.headers["Location"].endswith("/class/c1/reports"))
+            self.assertNotIn(b"Student Id", response.data)
+            with client.session_transaction() as sess:
+                flashes = [item[1] for item in sess.get("_flashes", [])]
+                sess["_flashes"] = []
+            self.assertIn(message, flashes)
+
+        raised = RuntimeError("Zed, Marker stu-secret-99")
+        failed, _log = attempt(
+            points_admin(data=[{"canvas_letter_points": {"M": 9, "P": 2, "R": 4, "RQ": 3, "X": 1, "A": 0}}]),
+            raised,
+        )
+        assert_failure(failed)
+        points_failed, _log = attempt(points_admin(error=raised), lambda *_args, **_kwargs: [])
+        assert_failure(points_failed)
+        missing, _log = attempt(points_admin(data=[]), lambda *_args, **_kwargs: [])
+        assert_failure(missing)
+
+    def test_canvas_export_allows_no_grades_and_default_points(self):
+        from app.routes import assignments as r
+        client = self._session_client()
+        bundle = (
+            {"name": "Quiz 1"},
+            [{"id": "stu-1", "full_name": "Doe, Jane"}],
+            [{"id": "lo-s1", "vendor_code": "S1"}],
+            {},
+        )
+
+        def points_admin(value):
+            admin = unittest.mock.MagicMock()
+            admin.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = (
+                unittest.mock.MagicMock(data=[{"canvas_letter_points": value}])
+            )
+            return admin
+
+        def export(points_value, grade_rows):
+            with unittest.mock.patch.object(r, "_instructor_owns_class", return_value=True), \
+                    unittest.mock.patch.object(r, "_assignment_belongs_to_class", return_value=True), \
+                    unittest.mock.patch.object(r, "_gradesheet_export_bundle", return_value=bundle), \
+                    unittest.mock.patch.object(r, "_report_sender_name", return_value="Last, Instructor"), \
+                    unittest.mock.patch(
+                        "app.helpers.gradesheet_lookup.fetch_all_rows",
+                        return_value=grade_rows,
+                    ), \
+                    unittest.mock.patch(
+                        "app.helpers.gradesheet_lookup.supabase_admin",
+                        points_admin(points_value),
+                    ):
+                return client.get("/class/c1/assignments/a1/export-canvas-csv")
+
+        empty = export({"M": 9, "P": 2, "R": 4, "RQ": 3, "X": 1, "A": 0}, [])
+        self.assertEqual(empty.status_code, 200)
+        self.assertIn(b"No details", empty.data)
+        grade = [{
+            "id": "g1",
+            "student_id": "stu-1",
+            "learning_objective_id": "lo-s1",
+            "top_score": "M",
+            "counts_for_mastery": True,
+        }]
+        for stored in (None, {"M": "nope"}):
+            response = export(stored, grade)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(b",M,5,", response.data)
 
     def test_static_file_is_not_no_store(self):
         client = self._session_client()

@@ -299,21 +299,23 @@ function canExportAssignmentCsv() {
 }
 
 function updateExportCsvButton() {
-  const btn = document.getElementById('exportCsvBtn');
-  if (!btn) return;
   const ok = canExportAssignmentCsv();
-  btn.disabled = !ok;
-  btn.classList.toggle('opacity-50', !ok);
-  btn.classList.toggle('cursor-not-allowed', !ok);
-  btn.classList.toggle('hover:bg-emerald-700', ok);
-  if (ok) {
-    btn.removeAttribute('title');
-  } else {
-    btn.setAttribute(
-      'title',
-      'Select one assignment to export a CSV. All Mastery Opportunities, All Exams, and All Projects are not a single gradesheet.'
-    );
-  }
+  [
+    ['exportCsvBtn', 'Select one assignment to export a CSV. All Mastery Opportunities, All Exams, and All Projects are not a single gradesheet.'],
+    ['exportCanvasBtn', 'Select one assignment to export a Canvas report. All Mastery Opportunities, All Exams, and All Projects are not a single gradesheet.'],
+  ].forEach(function (pair) {
+    const btn = document.getElementById(pair[0]);
+    if (!btn) return;
+    btn.disabled = !ok;
+    btn.classList.toggle('opacity-50', !ok);
+    btn.classList.toggle('cursor-not-allowed', !ok);
+    btn.classList.toggle('hover:bg-emerald-700', ok);
+    if (ok) {
+      btn.removeAttribute('title');
+    } else {
+      btn.setAttribute('title', pair[1]);
+    }
+  });
 }
 
 function exportAssignmentCsv() {
@@ -322,6 +324,14 @@ function exportAssignmentCsv() {
     '/class/' + encodeURIComponent(classId) +
     '/assignments/' + encodeURIComponent(selectedAssignmentId) +
     '/export-csv';
+}
+
+function exportCanvasReport() {
+  if (!canExportAssignmentCsv()) return;
+  window.location.href =
+    '/class/' + encodeURIComponent(classId) +
+    '/assignments/' + encodeURIComponent(selectedAssignmentId) +
+    '/export-canvas-csv';
 }
 
 function assignmentTypeOf(a) {
@@ -1322,6 +1332,9 @@ document.getElementById('exportPdfBtn').addEventListener('click', function () {
 });
 document.getElementById('exportCsvBtn').addEventListener('click', function () {
   exportAssignmentCsv();
+});
+document.getElementById('exportCanvasBtn').addEventListener('click', function () {
+  exportCanvasReport();
 });
 document.getElementById('assignmentDropdownBtn').addEventListener('click', function () {
   toggleDropdown('assignment');

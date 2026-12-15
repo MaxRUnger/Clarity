@@ -88,6 +88,65 @@ def _build_gradesheet_csv_text(
         writer.writerow(csv_safe_row(data_row))
     return "\ufeff" + output.getvalue()
 
+
+def _canvas_rating_and_points(top_score, counts_for_mastery, points) -> Tuple[str, str]:
+    """Canvas Rating and Points for one stored letter. Unknown letters stay blank."""
+    letter = "" if top_score is None else str(top_score).strip()
+    if letter == "M" and counts_for_mastery is False:
+        return "M", "0"
+    if letter == "I":
+        return "M", "0"
+    if letter == "MR":
+        return "M", str(points["M"])
+    if letter == "Q":
+        return "RQ", str(points["RQ"])
+    if letter == "A":
+        return "Absent", str(points["A"])
+    if letter in ("M", "P", "R", "RQ", "X"):
+        return letter, str(points[letter])
+    return "No details", ""
+
+
+def _build_canvas_report_csv_text(
+    students: List[Dict[str, Any]],
+    learning_objectives: List[Dict[str, Any]],
+    grade_map: Dict[Tuple[str, str], Dict[str, Any]],
+    points: Dict[str, int],
+    assessor_name: str,
+) -> str:
+    """One Canvas rubric row per student, in the roster order already given."""
+    output = io.StringIO()
+    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL, lineterminator="\r\n")
+    header = ["Student Id", "Student Name", "Assessor Name", "Assessment Type"]
+    objective_ids = []
+    for lo in learning_objectives:
+        code = str(lo.get("vendor_code") or "")
+        objective_ids.append(str(lo.get("id") or "").strip())
+        header.extend([
+            "%s - Rating" % code,
+            "%s - Points" % code,
+            "%s - Comments" % code,
+        ])
+    writer.writerow(csv_safe_row(header))
+    for student in students:
+        sid = str(student.get("id") or "").strip()
+        name = student.get("full_name")
+        row = ["", "" if name is None else str(name), assessor_name, "Grading"]
+        for lo_id in objective_ids:
+            grade = grade_map.get((sid, lo_id))
+            if not grade:
+                rating, point = "No details", ""
+            else:
+                rating, point = _canvas_rating_and_points(
+                    grade.get("top_score"),
+                    grade.get("counts_for_mastery"),
+                    points,
+                )
+            row.extend([rating, point, ""])
+        writer.writerow(csv_safe_row(row))
+    return output.getvalue()
+
+
 def _enrolled_import_name_index(profiles: List[Dict[str, Any]]) -> Dict[str, List[str]]:
     """Map a name key to every enrolled student id in this class.
 

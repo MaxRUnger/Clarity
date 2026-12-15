@@ -1,5 +1,6 @@
 """Export-time spreadsheet formula neutralization."""
 import csv
+import inspect
 import io
 import re
 import unittest
@@ -12,11 +13,14 @@ from app.helpers.csv_text import (
     parse_students_csv_text,
 )
 from app.helpers.gradesheet_csv import (
+    _build_canvas_report_csv_text,
     _build_gradesheet_csv_text,
+    _canvas_rating_and_points,
     _enrolled_import_name_index,
     _gradesheet_csv_data_rows,
     _lookup_enrolled_import_student_id,
 )
+from app.helpers.student_names import row_sort_key
 
 _PLAIN_NEGATIVE = re.compile(r"-\d+(\.\d+)?")
 _HOSTILE = ("=cmd", " =cmd", "\t@cmd", "-1+cmd")
@@ -257,3 +261,163 @@ class TestFormulaImportRoundTrip(unittest.TestCase):
                 ),
                 "stu-1",
             )
+
+
+class TestCanvasReportCsv(unittest.TestCase):
+    POINTS = {"M": 9, "P": 8, "R": 7, "RQ": 6, "X": 4, "A": 1}
+    LOS = [{"id": "lo-s1", "vendor_code": "S1"}, {"id": "lo-s2", "vendor_code": "S2"}]
+
+    def _sheet(self, students, grade_map, objectives=None):
+        return _build_canvas_report_csv_text(
+            students,
+            self.LOS if objectives is None else objectives,
+            grade_map,
+            self.POINTS,
+            "Last, Instructor",
+        )
+
+    def _rows(self, text):
+        return list(csv.reader(io.StringIO(text)))
+
+    def test_letter_mapping_custom_points_and_blank_cells(self):
+        cases = [
+            ("Count, M", {"top_score": "M", "counts_for_mastery": True}, "M", "9"),
+            ("Count, Low", {"top_score": "M", "counts_for_mastery": False}, "M", "0"),
+            ("Mark, MR", {"top_score": "MR", "counts_for_mastery": False}, "M", "9"),
+            ("Mark, P", {"top_score": "P", "counts_for_mastery": True}, "P", "8"),
+            ("Mark, R", {"top_score": "R", "counts_for_mastery": True}, "R", "7"),
+            ("Mark, RQ", {"top_score": "RQ", "counts_for_mastery": True}, "RQ", "6"),
+            ("Mark, Q", {"top_score": "Q", "counts_for_mastery": True}, "RQ", "6"),
+            ("Mark, X", {"top_score": "X", "counts_for_mastery": True}, "X", "4"),
+            ("Mark, A", {"top_score": "A", "counts_for_mastery": True}, "Absent", "1"),
+            ("Mark, I", {"top_score": "I", "counts_for_mastery": True}, "M", "0"),
+            ("Mark, Null", {"top_score": None, "counts_for_mastery": True}, "No details", ""),
+            ("Mark, Z", {"top_score": "Z", "counts_for_mastery": True}, "No details", ""),
+        ]
+        students = [
+            {"id": "stu-%s" % index, "full_name": name}
+            for index, (name, _grade, _rating, _points) in enumerate(cases)
+        ]
+        students.append({"id": "stu-missing", "full_name": "Mark, Missing"})
+        students.append({"id": "stu-plain", "full_name": "Prince"})
+        grade_map = {}
+        for index, (_name, grade, _rating, _points) in enumerate(cases):
+            grade_map[("stu-%s" % index, "lo-s1")] = grade
+        text = self._sheet(students, grade_map, [{"id": "lo-s1", "vendor_code": "S1"}])
+        parsed = {row[1]: row for row in self._rows(text)[1:]}
+        self.assertEqual(
+            self._rows(text)[0],
+            [
+                "Student Id", "Student Name", "Assessor Name", "Assessment Type",
+                "S1 - Rating", "S1 - Points", "S1 - Comments",
+            ],
+        )
+        for index, (name, _grade, rating, points) in enumerate(cases):
+            row = parsed[name]
+            self.assertEqual(row[0], "")
+            self.assertEqual(row[2], "Last, Instructor")
+            self.assertEqual(row[3], "Grading")
+            self.assertEqual(row[4], rating)
+            self.assertEqual(row[5], points)
+            self.assertEqual(row[6], "")
+        missing = parsed["Mark, Missing"]
+        self.assertEqual(missing[4], "No details")
+        self.assertEqual(missing[5], "")
+        self.assertEqual(parsed["Prince"][1], "Prince")
+        self.assertEqual(_canvas_rating_and_points("A", True, self.POINTS), ("Absent", "1"))
+
+    def test_quoting_line_endings_formula_and_roster_order(self):
+        students = [
+            {"id": "cali", "full_name": "Smith, Cali"},
+            {"id": "kaiya", "full_name": "Smith- Pauley, Kaiya"},
+            {"id": "eq", "full_name": "=Ada, Ann"},
+            {"id": "plus", "full_name": "+Bea, Bo"},
+            {"id": "minus", "full_name": "-Cara, Co"},
+            {"id": "at", "full_name": "@Dee, Di"},
+        ]
+        ordered = sorted(students, key=row_sort_key)
+        text = self._sheet(ordered, {}, [{"id": "lo-s1", "vendor_code": "S1"}])
+        self.assertTrue(text.endswith("\r\n"))
+        self.assertNotIn("\n", text.replace("\r\n", ""))
+        self.assertNotIn("\ufeff", text)
+        self.assertIn('"Smith, Cali"', text)
+        self.assertIn(",Grading,", text)
+        self.assertNotIn('"Grading"', text)
+        self.assertNotIn('"No details"', text)
+        names = [row[1] for row in self._rows(text)[1:]]
+        self.assertLess(names.index("Smith- Pauley, Kaiya"), names.index("Smith, Cali"))
+        parsed, leaks = _leaks(text)
+        self.assertEqual(leaks, [])
+        stored = {row[1].lstrip("'"): row[1] for row in parsed[1:]}
+        self.assertEqual(stored["=Ada, Ann"], "'=Ada, Ann")
+        self.assertEqual(stored["+Bea, Bo"], "'+Bea, Bo")
+        self.assertEqual(stored["-Cara, Co"], "'-Cara, Co")
+        self.assertEqual(stored["@Dee, Di"], "'@Dee, Di")
+
+    def test_four_criterion_sheet_bytes_header_and_quoting(self):
+        students = [
+            {"id": "stu-1", "full_name": "Doe, Jane"},
+            {"id": "stu-2", "full_name": "Roe, John"},
+        ]
+        objectives = [
+            {"id": "lo-s1", "vendor_code": "S1"},
+            {"id": "lo-s2", "vendor_code": "S2"},
+            {"id": "lo-s3", "vendor_code": "S3"},
+            {"id": "lo-s4", "vendor_code": "S4"},
+        ]
+        text = self._sheet(
+            students,
+            {("stu-1", "lo-s1"): {"top_score": "M", "counts_for_mastery": True}},
+            objectives,
+        )
+        encoded = text.encode("utf-8")
+        self.assertFalse(encoded.startswith(b"\xef\xbb\xbf"))
+        self.assertTrue(encoded.endswith(b"\r\n"))
+        self.assertNotIn(b"\n", encoded.replace(b"\r\n", b""))
+        self.assertEqual(
+            text,
+            "Student Id,Student Name,Assessor Name,Assessment Type,"
+            "S1 - Rating,S1 - Points,S1 - Comments,"
+            "S2 - Rating,S2 - Points,S2 - Comments,"
+            "S3 - Rating,S3 - Points,S3 - Comments,"
+            "S4 - Rating,S4 - Points,S4 - Comments\r\n"
+            ',"Doe, Jane","Last, Instructor",Grading,M,9,,No details,,,'
+            "No details,,,No details,,\r\n"
+            ',"Roe, John","Last, Instructor",Grading,No details,,,'
+            "No details,,,No details,,,No details,,\r\n",
+        )
+
+    def test_builder_header_and_source(self):
+        rated_r = self._sheet(
+            [{"id": "s1", "full_name": "Doe, Jane"}],
+            {("s1", "lo-s1"): {"top_score": "R", "counts_for_mastery": True}},
+        )
+        rated_m = self._sheet(
+            [{"id": "s1", "full_name": "Doe, Jane"}],
+            {("s1", "lo-s1"): {"top_score": "M", "counts_for_mastery": True}},
+        )
+        self.assertEqual(self._rows(rated_r)[0], self._rows(rated_m)[0])
+        self.assertNotEqual(self._rows(rated_r)[1][4], self._rows(rated_m)[1][4])
+        self.assertNotIn("assignment_type", inspect.getsource(_build_canvas_report_csv_text))
+        self.assertNotIn("assignment_type", inspect.getsource(_canvas_rating_and_points))
+        self.assertEqual(self._rows(rated_r)[0][7], "S2 - Rating")
+
+    def test_grade_map_keeps_the_last_nonempty_score(self):
+        from unittest.mock import patch
+        from app.helpers.gradesheet_lookup import _canvas_grade_map_for_assignment
+        rows = [
+            {"id": "1", "student_id": "s1", "learning_objective_id": "lo1", "top_score": "R", "counts_for_mastery": True},
+            {"id": "2", "student_id": "s1", "learning_objective_id": "lo1", "top_score": None, "counts_for_mastery": False},
+            {"id": "3", "student_id": "s1", "learning_objective_id": "lo1", "top_score": "M", "counts_for_mastery": False},
+            {"id": "4", "student_id": "s2", "learning_objective_id": "lo1", "top_score": None, "counts_for_mastery": True},
+        ]
+        with patch("app.helpers.gradesheet_lookup.supabase_admin", MagicMock()), \
+                patch("app.helpers.gradesheet_lookup.fetch_all_rows", return_value=rows):
+            grade_map = _canvas_grade_map_for_assignment(
+                "a1",
+                [{"id": "s1"}, {"id": "s2"}],
+                [{"id": "lo1"}],
+            )
+        self.assertEqual(grade_map[("s1", "lo1")]["top_score"], "M")
+        self.assertIs(grade_map[("s1", "lo1")]["counts_for_mastery"], False)
+        self.assertNotIn(("s2", "lo1"), grade_map)

@@ -43,6 +43,7 @@ EXPECTED = (
     ("/class/<class_id>/archive", ("POST",), "main.archive_class"),
     ("/class/<class_id>/assignments", ("GET",), "main.class_assignments"),
     ("/class/<class_id>/assignments/<assignment_id>/export-blank-csv", ("GET",), "main.export_blank_assignment_csv"),
+    ("/class/<class_id>/assignments/<assignment_id>/export-canvas-csv", ("GET",), "main.export_canvas_report"),
     ("/class/<class_id>/assignments/<assignment_id>/export-csv", ("GET",), "main.export_assignment_csv"),
     ("/class/<class_id>/assignments/<assignment_id>/update", ("POST", "PUT"), "main.update_assignment"),
     ("/class/<class_id>/copy", ("POST",), "main.copy_class"),
@@ -86,4 +87,4 @@ class TestRouteTable(unittest.TestCase):
                 rule.endpoint,
             ))
         self.assertEqual(sorted(found), sorted(EXPECTED))
-        self.assertEqual(len(found), 64)
+        self.assertEqual(len(found), 65)

@@ -2,7 +2,7 @@ import logging
 from datetime import date
 from typing import Any, Dict, List
 
-from flask import Response, jsonify, redirect, render_template, request, session, url_for
+from flask import Response, flash, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.utils import secure_filename
 
 from app.helpers.api_input import _require_json_object, _safe_api_error
@@ -12,6 +12,7 @@ from app.helpers.assignment_rows import (
 )
 from app.helpers.auth_decorators import api_instructor_required, login_required
 from app.helpers.authentication import supabase_admin
+from app.helpers.class_form import canvas_letter_points_or_default
 from app.helpers.calendar_dates import clean_assignment_dates
 from app.helpers.class_access import _assignment_belongs_to_class, _instructor_owns_class
 from app.helpers.class_data import _gradesheet_export_bundle, load_assignments_for_class
@@ -23,8 +24,16 @@ from app.helpers.grade_log import (
     delete_grades_outside_linked_objectives,
     grades_outside_linked_objectives,
 )
-from app.helpers.gradesheet_csv import _build_gradesheet_csv_text, _gradesheet_csv_data_rows
-from app.helpers.gradesheet_lookup import _gradesheet_letter_map_for_assignment
+from app.helpers.gradesheet_csv import (
+    _build_canvas_report_csv_text,
+    _build_gradesheet_csv_text,
+    _gradesheet_csv_data_rows,
+)
+from app.helpers.gradesheet_lookup import (
+    _canvas_grade_map_for_assignment,
+    _gradesheet_letter_map_for_assignment,
+    _stored_canvas_letter_points,
+)
 from app.helpers.lo_import import (
     _insert_learning_objectives,
     _lo_vendor_code_conflict,
@@ -32,6 +41,9 @@ from app.helpers.lo_import import (
     import_learning_objectives_rows,
 )
 from app.helpers.paging import fetch_all_rows
+from app.helpers.rate_limit import rate_limited
+from app.helpers.report_email import _report_sender_name
+from app.helpers.student_names import require_canvas_name
 from app.models import DEFAULT_REQUIRED_MS, Course, Homework
 from app.routes.blueprint import main_bp
 
@@ -355,6 +367,47 @@ def export_assignment_csv(class_id, assignment_id):
         csv_text,
         mimetype="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@main_bp.route("/class/<class_id>/assignments/<assignment_id>/export-canvas-csv")
+@login_required
+@rate_limited("canvas_report_csv", limit=30, window_sec=3600)
+def export_canvas_report(class_id, assignment_id):
+    if not _instructor_owns_class(class_id):
+        return redirect(url_for("main.instructor_dashboard"))
+    if not _assignment_belongs_to_class(class_id, assignment_id):
+        return redirect(url_for("main.class_reports", class_id=class_id))
+
+    bundle = _gradesheet_export_bundle(class_id, assignment_id)
+    if not bundle:
+        return redirect(url_for("main.class_reports", class_id=class_id))
+    assignment, students, learning_objectives, _hw_map = bundle
+
+    try:
+        raw_points = _stored_canvas_letter_points(class_id)
+        grade_map = _canvas_grade_map_for_assignment(
+            assignment_id, students, learning_objectives
+        )
+    except Exception:
+        flash("The Canvas report could not be built. Please try again.")
+        return redirect(url_for("main.class_reports", class_id=class_id))
+    points = canvas_letter_points_or_default(raw_points)
+    raw_assessor = _report_sender_name()
+    assessor = require_canvas_name(raw_assessor) or raw_assessor
+    csv_text = _build_canvas_report_csv_text(
+        students, learning_objectives, grade_map, points, assessor
+    )
+    assignment_name = assignment.get("name") or "Assignment"
+    safe_stem = secure_filename(str(assignment_name)) or "assignment"
+    filename = f"{safe_stem}_canvas_report.csv"
+    return Response(
+        csv_text,
+        mimetype="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
     )
 
 @main_bp.route("/class/<class_id>/delete_lo/<lo_id>", methods=["POST"])
