@@ -87,7 +87,7 @@ def _learning_objectives_for_assignment(class_id: str, assignment_id: str) -> Li
     ]
 
 
-def _gradesheet_export_bundle(class_id: str, assignment_id: str):
+def _gradesheet_export_bundle(class_id: str, assignment_id: str, include_hw: bool = True):
     """Assignment row, roster, LOs, HW map. None if the assignment is missing."""
     try:
         assignment_result = (
@@ -109,7 +109,10 @@ def _gradesheet_export_bundle(class_id: str, assignment_id: str):
     students, _, _ = _process_enrollments(class_data) if class_data else ([], [], {})
     learning_objectives = _learning_objectives_for_assignment(class_id, assignment_id)
 
-    hw_map = Homework.get_hw_scores_map_for_assignment(class_id, assignment_id)
+    if include_hw:
+        hw_map = Homework.get_hw_scores_map_for_assignment(class_id, assignment_id)
+    else:
+        hw_map = {}
     return assignment, students, learning_objectives, hw_map
 
 

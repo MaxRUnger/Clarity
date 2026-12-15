@@ -379,7 +379,7 @@ def export_canvas_report(class_id, assignment_id):
     if not _assignment_belongs_to_class(class_id, assignment_id):
         return redirect(url_for("main.class_reports", class_id=class_id))
 
-    bundle = _gradesheet_export_bundle(class_id, assignment_id)
+    bundle = _gradesheet_export_bundle(class_id, assignment_id, include_hw=False)
     if not bundle:
         return redirect(url_for("main.class_reports", class_id=class_id))
     assignment, students, learning_objectives, _hw_map = bundle

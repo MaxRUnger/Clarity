@@ -414,6 +414,108 @@ class TestCacheControl(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn(b",M,5,", response.data)
 
+    def _get_with_real_bundle(self, path, hw_calls, canvas=None):
+        from contextlib import ExitStack
+        from app.routes import assignments as r
+        client = self._session_client()
+        query = unittest.mock.MagicMock()
+        query.select.return_value = query
+        query.eq.return_value = query
+        query.limit.return_value = query
+        query.execute.return_value = unittest.mock.MagicMock(
+            data=[{"id": "a1", "name": "Quiz 1", "date_returned": "2026-08-20"}]
+        )
+        admin = unittest.mock.MagicMock()
+        admin.table.return_value = query
+        students = [{"id": "stu-1", "full_name": "Doe, Jane"}]
+        objectives = [{"id": "lo-s1", "vendor_code": "S1"}]
+
+        def hw_scores(class_id, assignment_id):
+            hw_calls.append((class_id, assignment_id))
+            return {"stu-1": 80}
+
+        stack = ExitStack()
+        stack.enter_context(unittest.mock.patch.object(r, "_instructor_owns_class", return_value=True))
+        stack.enter_context(unittest.mock.patch.object(r, "_assignment_belongs_to_class", return_value=True))
+        stack.enter_context(unittest.mock.patch("app.helpers.class_data.supabase_admin", admin))
+        stack.enter_context(unittest.mock.patch.object(
+            Course, "get_full_class_data", return_value={"name": "C"}
+        ))
+        stack.enter_context(unittest.mock.patch(
+            "app.helpers.class_data._process_enrollments",
+            return_value=(students, [], {}),
+        ))
+        stack.enter_context(unittest.mock.patch.object(
+            Course, "get_learning_objectives", return_value=objectives
+        ))
+        stack.enter_context(unittest.mock.patch.object(
+            Course, "get_assignment_lo_ids", return_value=["lo-s1"]
+        ))
+        stack.enter_context(unittest.mock.patch.object(
+            Homework, "get_hw_scores_map_for_assignment", side_effect=hw_scores
+        ))
+        stack.enter_context(unittest.mock.patch.object(
+            Homework, "get_assignment_hw_snapshot_map", return_value={}
+        ))
+        stack.enter_context(unittest.mock.patch.object(
+            r, "_gradesheet_letter_map_for_assignment", return_value={}
+        ))
+        if canvas is not None:
+            stack.enter_context(unittest.mock.patch.object(
+                r, "_stored_canvas_letter_points", return_value=canvas["points"]
+            ))
+            stack.enter_context(unittest.mock.patch.object(
+                r, "_canvas_grade_map_for_assignment", return_value=canvas["grade_map"]
+            ))
+            stack.enter_context(unittest.mock.patch.object(
+                r, "_report_sender_name", return_value="Last, Instructor"
+            ))
+        with stack:
+            return client.get(path)
+
+    def test_gradesheet_export_still_loads_homework(self):
+        calls = []
+        response = self._get_with_real_bundle(
+            "/class/c1/assignments/a1/export-csv", calls
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(calls, [("c1", "a1")])
+        self.assertIn(b"80", response.data)
+
+    def test_canvas_export_does_not_load_homework(self):
+        calls = []
+        response = self._get_with_real_bundle(
+            "/class/c1/assignments/a1/export-canvas-csv",
+            calls,
+            canvas={
+                "points": {"M": 9, "P": 2, "R": 4, "RQ": 3, "X": 1, "A": 0},
+                "grade_map": {
+                    ("stu-1", "lo-s1"): {"top_score": "M", "counts_for_mastery": True},
+                },
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(calls, [])
+
+    def test_canvas_csv_bytes_match_the_builder(self):
+        from app.helpers.gradesheet_csv import _build_canvas_report_csv_text
+        students = [{"id": "stu-1", "full_name": "Doe, Jane"}]
+        objectives = [{"id": "lo-s1", "vendor_code": "S1"}]
+        grade_map = {
+            ("stu-1", "lo-s1"): {"top_score": "M", "counts_for_mastery": True},
+        }
+        points = {"M": 9, "P": 2, "R": 4, "RQ": 3, "X": 1, "A": 0}
+        response = self._get_with_real_bundle(
+            "/class/c1/assignments/a1/export-canvas-csv",
+            [],
+            canvas={"points": points, "grade_map": grade_map},
+        )
+        expected = _build_canvas_report_csv_text(
+            students, objectives, grade_map, points, "Last, Instructor"
+        ).encode("utf-8")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, expected)
+
     def test_static_file_is_not_no_store(self):
         client = self._session_client()
         response = client.get("/static/js/ui_helpers.js")
