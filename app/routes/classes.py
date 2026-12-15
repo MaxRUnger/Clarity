@@ -15,6 +15,7 @@ from app.helpers.class_data import (
 )
 from app.helpers.class_form import (
     CLASS_DAYS,
+    canvas_letter_points_or_default,
     _clean_class_days,
     _clean_class_form,
     _clean_section_number,
@@ -209,6 +210,7 @@ def update_class(class_id):
         "section_number": cleaned["section_number"],
         "is_online": cleaned["is_online"],
         "auto_convert_m": cleaned["auto_convert_m"],
+        "canvas_letter_points": cleaned["canvas_letter_points"],
     }
     try:
         supabase_admin.table("classes").update(payload).eq("id", class_id).execute()
@@ -288,6 +290,9 @@ def copy_class(class_id):
             "min_masteries": int(source.get("min_masteries") or 2),
             "is_online": bool(source.get("is_online")),
             "auto_convert_m": bool(source.get("auto_convert_m")),
+            "canvas_letter_points": canvas_letter_points_or_default(
+                source.get("canvas_letter_points")
+            ),
         }
 
         new_id = None
@@ -349,6 +354,7 @@ def add_class():
             "section_number": cleaned["section_number"],
             "min_masteries": int(request.form.get("min_masteries") or 2),
             "is_online": cleaned["is_online"],
+            "canvas_letter_points": cleaned["canvas_letter_points"],
         }
         if cleaned["auto_convert_m"]:
             optional_fields["auto_convert_m"] = True

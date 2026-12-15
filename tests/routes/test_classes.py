@@ -232,6 +232,12 @@ class TestClassSectionNumber(unittest.TestCase):
             "days": days,
             "create_class_token": token,
             "section_number": section,
+            "points_m": "5",
+            "points_p": "2",
+            "points_r": "4",
+            "points_rq": "3",
+            "points_x": "1",
+            "points_a": "0",
         }
         with app.test_request_context("/add_class", method="POST", data=data):
             session["user_id"] = "u1"
@@ -392,6 +398,12 @@ class TestClassSectionNumber(unittest.TestCase):
             "days": "MW",
             "create_class_token": "schema-create",
             "section_number": "F26",
+            "points_m": "5",
+            "points_p": "2",
+            "points_r": "4",
+            "points_rq": "3",
+            "points_x": "1",
+            "points_a": "0",
         }
         with app.test_request_context("/add_class", method="POST", data=data):
             session["user_id"] = "u1"
@@ -497,6 +509,12 @@ class TestClassUpdate(unittest.TestCase):
             "section_number": "S26",
             "is_online": "1",
             "auto_convert_m": "1",
+            "points_m": "5",
+            "points_p": "2",
+            "points_r": "4",
+            "points_rq": "3",
+            "points_x": "1",
+            "points_a": "0",
         }
         data.update(overrides)
         return data
@@ -558,6 +576,7 @@ class TestClassUpdate(unittest.TestCase):
             "section_number": "S26",
             "is_online": True,
             "auto_convert_m": True,
+            "canvas_letter_points": {"M": 5, "P": 2, "R": 4, "RQ": 3, "X": 1, "A": 0},
         })
         self.assertEqual(tables, ["classes"])
         self.assertEqual(calls, 1)
@@ -1071,3 +1090,249 @@ class TestClassDetailReads(unittest.TestCase):
         embed = text[embed_at:text.find(")", embed_at) + 1]
         self.assertIn("homework_group", embed)
         self.assertIn("class_id", embed)
+
+
+class TestCanvasLetterPoints(unittest.TestCase):
+    def test_points_accept_only_ascii_digits(self):
+        from app.helpers.class_form import _clean_canvas_letter_points, _whole_canvas_point
+        base = {
+            "points_m": "5",
+            "points_p": "2",
+            "points_r": "4",
+            "points_rq": "3",
+            "points_x": "1",
+            "points_a": "0",
+        }
+        for bad in ("²", "٣", "-1", "1.5", "", "abc", "101", " "):
+            self.assertIsNone(_whole_canvas_point(bad))
+            fields = dict(base)
+            fields["points_m"] = bad
+            points, message = _clean_canvas_letter_points(fields)
+            self.assertIsNone(points)
+            self.assertEqual(message, "Canvas points must be whole numbers from 0 to 100.")
+        for text, number in (("0", 0), ("5", 5), ("100", 100), (" 7 ", 7)):
+            self.assertEqual(_whole_canvas_point(text), number)
+            fields = dict(base)
+            fields["points_m"] = text
+            points, message = _clean_canvas_letter_points(fields)
+            self.assertIsNone(message)
+            self.assertEqual(points["M"], number)
+
+    def test_create_stores_the_posted_scale(self):
+        result, payload = TestClassSectionNumber()._add("F26", "canvas-create")
+        self.assertEqual(result.status_code, 302)
+        self.assertEqual(
+            payload["canvas_letter_points"],
+            {"M": 5, "P": 2, "R": 4, "RQ": 3, "X": 1, "A": 0},
+        )
+
+    def test_update_stores_zero_and_one_hundred(self):
+        result, payload, tables, calls = TestClassUpdate()._update(
+            TestClassUpdate()._form(points_m="0", points_a="100")
+        )
+        self.assertEqual(result.status_code, 302)
+        self.assertEqual(payload["canvas_letter_points"]["M"], 0)
+        self.assertEqual(payload["canvas_letter_points"]["A"], 100)
+        self.assertEqual(tables, ["classes"])
+        self.assertEqual(calls, 1)
+
+    def test_blank_points_do_not_write(self):
+        result, payload, tables, calls = TestClassUpdate()._update(
+            TestClassUpdate()._form(points_p="")
+        )
+        self.assertEqual(result[1], 400)
+        self.assertIn("whole numbers", result[0])
+        self.assertIsNone(payload)
+        self.assertEqual(tables, [])
+        self.assertEqual(calls, 0)
+
+    def test_copy_keeps_a_custom_scale_and_defaults_a_missing_one(self):
+        from flask import session
+        from unittest.mock import MagicMock, patch
+        from app.helpers.class_form import CANVAS_LETTER_POINTS_DEFAULT
+        from app.routes.classes import copy_class
+        custom = {"M": 9, "P": 2, "R": 4, "RQ": 3, "X": 1, "A": 0}
+        saved = {}
+
+        def insert(payload):
+            saved["payload"] = payload
+            chain = MagicMock()
+            chain.execute.return_value = MagicMock(data=[{"id": "new-class"}])
+            return chain
+
+        def run(source_points, token):
+            saved.clear()
+            source = MagicMock()
+            row = {
+                "semester": "Fall 2026",
+                "section_number": "OLD",
+                "min_masteries": 2,
+                "is_online": False,
+                "auto_convert_m": True,
+            }
+            if source_points is not None:
+                row["canvas_letter_points"] = source_points
+            source.data = [row]
+            classes = MagicMock()
+            classes.select.return_value.eq.return_value.eq.return_value.execute.return_value = source
+            classes.insert.side_effect = insert
+            lo_resp = MagicMock()
+            lo_resp.data = []
+            app = create_app()
+            data = {
+                "name": "Copy of Test",
+                "days": "MW",
+                "section_number": "F26",
+                "copy_class_token": token,
+            }
+            with app.test_request_context("/class/c1/copy", method="POST", data=data):
+                session["user_id"] = "u1"
+                session["role"] = "instructor"
+                session["copy_class_token"] = token
+                with patch("app.routes.classes._instructor_owns_class", return_value=True), \
+                     patch("app.routes.classes._select_class_pool_learning_objectives", return_value=lo_resp), \
+                     patch("app.routes.classes.supabase_admin") as sb:
+                    sb.table.return_value = classes
+                    result = copy_class("c1")
+            self.assertEqual(result.status_code, 302)
+            return saved["payload"]["canvas_letter_points"]
+
+        self.assertEqual(run(custom, "canvas-copy-custom"), custom)
+        self.assertEqual(run(None, "canvas-copy-default"), CANVAS_LETTER_POINTS_DEFAULT)
+
+
+class TestCanvasPointInputs(unittest.TestCase):
+    def _page(self, classes):
+        from flask import render_template, session
+        from app.helpers.class_form import CLASS_DAYS
+        app = create_app()
+        with app.test_request_context("/instructor/dashboard"):
+            session["role"] = "instructor"
+            return render_template(
+                "classes/instructor_select_class.html",
+                classes=classes,
+                create_class_token="t",
+                copy_class_token="c",
+                class_days=CLASS_DAYS,
+            )
+
+    def _form(self, html, form_id):
+        return html.split('id="%s"' % form_id, 1)[1].split("</form>", 1)[0]
+
+    def test_create_and_edit_forms_render_the_six_inputs(self):
+        html = self._page([])
+        fields = (
+            ("points_m", "5", "M"),
+            ("points_p", "2", "P"),
+            ("points_r", "4", "R"),
+            ("points_rq", "3", "RQ"),
+            ("points_x", "1", "X"),
+            ("points_a", "0", "A (Absent)"),
+        )
+        for form_id in ("createClassFormElement", "editClassForm"):
+            form = self._form(html, form_id)
+            self.assertIn("Canvas export points", form)
+            self.assertIn("Q uses the RQ points.", form)
+            for name, value, label in fields:
+                self.assertIn(">%s</label>" % label, form)
+                self.assertIn(
+                    'name="%s" type="number" min="0" max="100" step="1" required inputmode="numeric" value="%s"'
+                    % (name, value),
+                    form,
+                )
+
+    def test_edit_blob_uses_a_custom_scale_or_the_defaults(self):
+        import json
+        import re
+        from app.helpers.class_form import CANVAS_LETTER_POINTS_DEFAULT
+        custom = {"M": 9, "P": 8, "R": 7, "RQ": 6, "X": 4, "A": 1}
+
+        def row(class_id, name, section, points=None, include_points=True):
+            item = {
+                "id": class_id,
+                "name": name,
+                "days": "MW",
+                "section_number": section,
+                "semester": "Fall 2026",
+                "is_online": False,
+                "auto_convert_m": False,
+            }
+            if include_points:
+                item["canvas_letter_points"] = points
+            return item
+
+        html = self._page([
+            row("custom", "Custom", "1", custom),
+            row("missing", "Missing", "2", include_points=False),
+            row("unusable", "Unusable", "3", {"M": "nope"}),
+        ])
+        blobs = re.findall(
+            r'<script type="application/json" class="class-edit-data">(.*?)</script>',
+            html,
+            re.S,
+        )
+        parsed = {json.loads(blob)["id"]: json.loads(blob) for blob in blobs}
+        self.assertEqual(parsed["custom"]["canvas_letter_points"], custom)
+        self.assertEqual(parsed["missing"]["canvas_letter_points"], CANVAS_LETTER_POINTS_DEFAULT)
+        self.assertEqual(parsed["unusable"]["canvas_letter_points"], CANVAS_LETTER_POINTS_DEFAULT)
+
+    def test_edit_script_fills_the_six_inputs_from_the_blob(self):
+        from pathlib import Path
+        script = Path(__file__).resolve().parents[2].joinpath(
+            "app", "static", "js", "instructor_select_class.js"
+        ).read_text(encoding="utf-8")
+        start = script.find("function openEditClassModal")
+        stop = script.find("function closeEditClassModal")
+        body = script[start:stop]
+        self.assertIn("data.canvas_letter_points", body)
+        for field, letter in (
+            ("points_m", "M"),
+            ("points_p", "P"),
+            ("points_r", "R"),
+            ("points_rq", "RQ"),
+            ("points_x", "X"),
+            ("points_a", "A"),
+        ):
+            self.assertIn("['%s', '%s']" % (field, letter), body)
+        self.assertIn('querySelector(\'[name="\' + field + \'"]\')', body)
+        self.assertIn("input.value = points[letter]", body)
+
+    def test_dashboard_route_puts_the_stored_scale_in_the_edit_blob(self):
+        import json
+        import re
+        from unittest.mock import MagicMock, patch
+        custom = {"M": 9, "P": 8, "R": 7, "RQ": 6, "X": 4, "A": 1}
+        row = {
+            "id": "c-custom",
+            "name": "Algebra",
+            "semester": "Fall 2026",
+            "days": "MWF",
+            "section_number": "1",
+            "is_online": False,
+            "auto_convert_m": False,
+            "canvas_letter_points": custom,
+        }
+        response = MagicMock()
+        response.data = [row]
+        admin = MagicMock()
+        admin.table.return_value.select.return_value.eq.return_value.execute.return_value = response
+        app = create_app()
+        app.config["TESTING"] = True
+        client = app.test_client()
+        with client.session_transaction() as sess:
+            sess["user_id"] = "inst-1"
+            sess["role"] = "instructor"
+        with patch("app.models.supabase_admin", admin):
+            page = client.get("/instructor/dashboard")
+        self.assertEqual(page.status_code, 200)
+        admin.table.assert_called_with("classes")
+        admin.table.return_value.select.assert_called_with("*")
+        blobs = re.findall(
+            r'<script type="application/json" class="class-edit-data">(.*?)</script>',
+            page.get_data(as_text=True),
+            re.S,
+        )
+        self.assertEqual(len(blobs), 1)
+        parsed = json.loads(blobs[0])
+        self.assertEqual(parsed["id"], "c-custom")
+        self.assertEqual(parsed["canvas_letter_points"], custom)

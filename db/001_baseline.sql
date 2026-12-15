@@ -31,7 +31,8 @@ CREATE TABLE public.classes (
     auto_convert_m boolean DEFAULT false,
     min_masteries integer DEFAULT 2,
     is_online boolean NOT NULL DEFAULT false,
-    section_number text
+    section_number text,
+    canvas_letter_points jsonb NOT NULL DEFAULT '{"M":5,"P":2,"R":4,"RQ":3,"X":1,"A":0}'::jsonb
 );
 
 CREATE TABLE public.archived_classes (
@@ -86,6 +87,15 @@ CREATE TABLE public.homework_scores (
     score_pct numeric,
     updated_at timestamp with time zone DEFAULT now(),
     prev_score_pct numeric
+);
+
+CREATE TABLE public.assignment_hw_snapshots (
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    student_id uuid NOT NULL,
+    class_id uuid NOT NULL,
+    assignment_id uuid NOT NULL,
+    score_pct numeric,
+    captured_at timestamp with time zone DEFAULT now()
 );
 
 CREATE TABLE public.learning_objectives (
@@ -243,6 +253,19 @@ ALTER TABLE public.classes
     ADD CONSTRAINT classes_pkey
     PRIMARY KEY (id);
 
+ALTER TABLE public.classes
+    ADD CONSTRAINT classes_canvas_letter_points_check
+    CHECK (
+        jsonb_typeof(canvas_letter_points) = 'object'
+        AND canvas_letter_points ?& ARRAY['A','M','P','R','RQ','X']
+        AND (canvas_letter_points->>'A') ~ '^(0|[1-9][0-9]?|100)$'
+        AND (canvas_letter_points->>'M') ~ '^(0|[1-9][0-9]?|100)$'
+        AND (canvas_letter_points->>'P') ~ '^(0|[1-9][0-9]?|100)$'
+        AND (canvas_letter_points->>'R') ~ '^(0|[1-9][0-9]?|100)$'
+        AND (canvas_letter_points->>'RQ') ~ '^(0|[1-9][0-9]?|100)$'
+        AND (canvas_letter_points->>'X') ~ '^(0|[1-9][0-9]?|100)$'
+    );
+
 ALTER TABLE public.email_sends
     ADD CONSTRAINT email_sends_kind_check
     CHECK ((kind = ANY (ARRAY['report'::text, 'revision'::text])));
@@ -347,6 +370,26 @@ ALTER TABLE public.homework_scores
     ADD CONSTRAINT homework_scores_student_id_fkey
     FOREIGN KEY (student_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
 
+ALTER TABLE public.assignment_hw_snapshots
+    ADD CONSTRAINT assignment_hw_snapshots_pkey
+    PRIMARY KEY (id);
+
+ALTER TABLE public.assignment_hw_snapshots
+    ADD CONSTRAINT assignment_hw_snapshots_student_assignment_key
+    UNIQUE (student_id, assignment_id);
+
+ALTER TABLE public.assignment_hw_snapshots
+    ADD CONSTRAINT assignment_hw_snapshots_student_id_fkey
+    FOREIGN KEY (student_id) REFERENCES public.profiles(id) ON DELETE RESTRICT;
+
+ALTER TABLE public.assignment_hw_snapshots
+    ADD CONSTRAINT assignment_hw_snapshots_class_id_fkey
+    FOREIGN KEY (class_id) REFERENCES public.classes(id) ON DELETE CASCADE;
+
+ALTER TABLE public.assignment_hw_snapshots
+    ADD CONSTRAINT assignment_hw_snapshots_assignment_id_fkey
+    FOREIGN KEY (assignment_id) REFERENCES public.assignments(id) ON DELETE CASCADE;
+
 ALTER TABLE public.learning_objectives
     ADD CONSTRAINT learning_objectives_class_id_fkey
     FOREIGN KEY (class_id) REFERENCES public.classes(id) ON DELETE CASCADE;
@@ -430,6 +473,10 @@ CREATE INDEX idx_assignment_objectives_lo ON public.assignment_objectives USING 
 CREATE INDEX idx_assignments_class_created ON public.assignments USING btree (class_id, created_at);
 
 CREATE INDEX idx_classes_instructor ON public.classes USING btree (instructor_id);
+
+CREATE INDEX idx_assignment_hw_snapshots_assignment ON public.assignment_hw_snapshots USING btree (assignment_id);
+
+CREATE INDEX idx_assignment_hw_snapshots_class ON public.assignment_hw_snapshots USING btree (class_id);
 
 CREATE INDEX email_sends_instructor_created ON public.email_sends USING btree (instructor_id, created_at);
 
@@ -566,7 +613,7 @@ begin
   if v_archive.restored_at is not null then raise exception 'This archive has already been restored.'; end if;
 
   foreach v_table in array array['classes','learning_objectives','assignments','assignment_objectives',
-      'enrollments','grades','homework_scores','free_passes','students'] loop
+      'enrollments','grades','homework_scores','assignment_hw_snapshots','free_passes','students'] loop
     select count(*) into v_staged_n from public.archive_restore_stage
     where attempt_id = p_attempt_id and table_name = v_table;
     if v_staged_n <> coalesce((p_expected ->> v_table)::bigint, 0) then
@@ -601,7 +648,7 @@ begin
     select distinct row_data ->> 'student_id' as sid
     from public.archive_restore_stage
     where attempt_id = p_attempt_id
-      and table_name in ('enrollments','grades','homework_scores','free_passes')
+      and table_name in ('enrollments','grades','homework_scores','assignment_hw_snapshots','free_passes')
       and nullif(btrim(row_data ->> 'student_id'), '') is not null
   ) m
   left join public.archive_restore_stage stu
@@ -630,6 +677,11 @@ begin
         or (nullif(btrim(s.row_data ->> 'assignment_id'), '') is not null
             and not exists (select 1 from map_assignment
                             where old_id = nullif(btrim(s.row_data ->> 'assignment_id'), '')::uuid)))
+  ) or exists (
+    select 1 from public.archive_restore_stage s
+    where s.attempt_id = p_attempt_id and s.table_name = 'assignment_hw_snapshots'
+      and not exists (select 1 from map_assignment
+                      where old_id = (s.row_data ->> 'assignment_id')::uuid)
   ) then
     raise exception 'This archive is not restorable.';
   end if;
@@ -638,7 +690,10 @@ begin
   insert into public.classes
   select r.* from public.archive_restore_stage s
   cross join lateral jsonb_populate_record(null::public.classes,
-    s.row_data || jsonb_build_object('id', v_class_id, 'instructor_id', p_instructor_id)) r
+    jsonb_build_object(
+      'canvas_letter_points',
+      '{"M":5,"P":2,"R":4,"RQ":3,"X":1,"A":0}'::jsonb
+    ) || s.row_data || jsonb_build_object('id', v_class_id, 'instructor_id', p_instructor_id)) r
   where s.attempt_id = p_attempt_id and s.table_name = 'classes';
 
   insert into public.learning_objectives
@@ -677,6 +732,14 @@ begin
       'homework_group', coalesce(ma.new_id::text, s.row_data ->> 'homework_group'))) r
   where s.attempt_id = p_attempt_id and s.table_name = 'homework_scores';
 
+  insert into public.assignment_hw_snapshots
+  select r.* from public.archive_restore_stage s
+  join map_assignment ma on ma.old_id = (s.row_data ->> 'assignment_id')::uuid
+  cross join lateral jsonb_populate_record(null::public.assignment_hw_snapshots,
+    s.row_data || jsonb_build_object('id', gen_random_uuid(), 'class_id', v_class_id,
+      'assignment_id', ma.new_id)) r
+  where s.attempt_id = p_attempt_id and s.table_name = 'assignment_hw_snapshots';
+
   insert into public.free_passes
   select r.* from public.archive_restore_stage s
   cross join lateral jsonb_populate_record(null::public.free_passes,
@@ -707,9 +770,10 @@ begin
     'grades', (select count(*) from public.grades g
         join public.learning_objectives lo on lo.id = g.learning_objective_id where lo.class_id = v_class_id),
     'homework_scores', (select count(*) from public.homework_scores where class_id = v_class_id),
+    'assignment_hw_snapshots', (select count(*) from public.assignment_hw_snapshots where class_id = v_class_id),
     'free_passes', (select count(*) from public.free_passes where class_id = v_class_id));
   foreach v_table in array array['classes','learning_objectives','assignments','assignment_objectives',
-      'enrollments','grades','homework_scores','free_passes'] loop
+      'enrollments','grades','homework_scores','assignment_hw_snapshots','free_passes'] loop
     if (v_counts ->> v_table)::bigint <> coalesce((p_expected ->> v_table)::bigint, 0) then
       raise exception 'The restored class did not match the archive. Nothing was restored.';
     end if;
@@ -721,6 +785,9 @@ begin
   return jsonb_build_object('class_id', v_class_id, 'counts', v_counts);
 end;
 $function$;
+
+REVOKE ALL ON FUNCTION public.restore_archived_class(uuid, uuid, uuid, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.restore_archived_class(uuid, uuid, uuid, jsonb) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.set_r_deadline()
  RETURNS trigger
@@ -783,6 +850,8 @@ ALTER TABLE public.assignments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.enrollments ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.free_passes ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE public.assignment_hw_snapshots ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.homework_scores ENABLE ROW LEVEL SECURITY;
 

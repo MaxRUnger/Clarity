@@ -161,7 +161,7 @@ class TestCspInlineScripts(unittest.TestCase):
             }
         instructor = pages["instructor"]
         instructor_mode_at = instructor.find('id="instructorModeJson"')
-        instructor_js_at = instructor.find("js/instructor_select_class.js")
+        instructor_js_at = instructor.find("js/instructor_select_class.js?v=2")
         instructor_theme_at = instructor.find("js/auth_theme.js")
         self.assertGreater(instructor_mode_at, -1)
         self.assertLess(instructor_mode_at, instructor_js_at)

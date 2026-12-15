@@ -101,6 +101,20 @@ function openEditClassModal(data) {
   }
   if (onlineInput) onlineInput.checked = !!data.is_online;
   if (convertInput) convertInput.checked = !!data.auto_convert_m;
+  const points = (data.canvas_letter_points && typeof data.canvas_letter_points === 'object')
+    ? data.canvas_letter_points
+    : {};
+  [
+    ['points_m', 'M'],
+    ['points_p', 'P'],
+    ['points_r', 'R'],
+    ['points_rq', 'RQ'],
+    ['points_x', 'X'],
+    ['points_a', 'A'],
+  ].forEach(([field, letter]) => {
+    const input = editClassForm.querySelector('[name="' + field + '"]');
+    if (input && points[letter] != null) input.value = points[letter];
+  });
   editClassModal.classList.remove('hidden');
   if (nameInput) nameInput.focus();
 }

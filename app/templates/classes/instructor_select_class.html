@@ -50,7 +50,8 @@
             "days": class.days or "",
             "section_number": class.section_number or "",
             "is_online": true if class.is_online else false,
-            "auto_convert_m": true if class.auto_convert_m else false
+            "auto_convert_m": true if class.auto_convert_m else false,
+            "canvas_letter_points": canvas_letter_points_or_default(class.canvas_letter_points if class.canvas_letter_points is mapping else none)
           }|tojson }}</script>
           <a href="{{ url_for('main.class_detail', class_id=class.id) }}" class="block w-full p-6 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-all text-left group">
             <div class="flex items-start justify-between">
@@ -171,5 +172,5 @@
   </div>
 </div>
 <script type="application/json" id="instructorModeJson">{{ session.get("instructor_mode", "mark") | tojson }}</script>
-<script src="{{ url_for('static', filename='js/instructor_select_class.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='js/instructor_select_class.js') }}?v=2"></script>
 {% endblock %}

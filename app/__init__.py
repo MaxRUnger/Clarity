@@ -79,7 +79,7 @@ def create_app(config_class=Config):
     import importlib
     from app.routes import ROUTE_MODULES
     from app.routes.blueprint import main_bp
-    from app.helpers.class_form import class_display_title
+    from app.helpers.class_form import canvas_letter_points_or_default, class_display_title
     from app.helpers.app_sessions import validate_app_session
     for module_name in ROUTE_MODULES:
         importlib.import_module(module_name)
@@ -112,6 +112,7 @@ def create_app(config_class=Config):
         payload = {
             'instructor_mode': session.get('instructor_mode', 'mark'),
             'csrf_token': token,
+            'canvas_letter_points_or_default': canvas_letter_points_or_default,
             'class_display_title': class_display_title,
         }
         if session.get("user_id"):

@@ -534,6 +534,12 @@ class TestAddClassProfile(unittest.TestCase):
             "days": "MW",
             "create_class_token": "profile-skip",
             "section_number": "F26",
+            "points_m": "5",
+            "points_p": "2",
+            "points_r": "4",
+            "points_rq": "3",
+            "points_x": "1",
+            "points_a": "0",
         }
         with app.test_request_context("/add_class", method="POST", data=data):
             session["user_id"] = "user-1"
